@@ -4,11 +4,10 @@
  */
 
 import React, { useState, useMemo, useRef } from "react";
-import { TankInputs, CalculationResults } from "./types";
+import { TankInputs } from "./types";
 import { calculateSeismic } from "./seismicMath";
 import SeismicInputs from "./components/SeismicInputs";
 import TankDiagram from "./components/TankDiagram";
-import ParameterCharts from "./components/ParameterCharts";
 import SeismicReport from "./components/SeismicReport";
 import { 
   Calculator, 
@@ -21,82 +20,75 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
-// Standard preset dictionary
+// Standard steel tank preset dictionary
 const PRESETS: Record<string, TankInputs> = {
   reservoir: {
     unitSystem: "US",
-    methodology: "ACI_350_3_01",
+    geometry: "rectangular",
     L: 60,
     B: 40,
     H_L: 16,
     H_w: 20,
-    t_w: 14,
-    t_r: 8,
-    w_add_roof: 40,
-    f_c: 4000,
-    gamma_c: 150,
+    t_w: 0.375, // 3/8" steel plate
+    f_y: 36000,  // 36 ksi
     gamma_L: 62.4,
-    zone: "3",
-    soilType: "B",
-    importance: "emergency",
-    structureType: "fixed_or_hinged",
-    buriedStatus: "on_grade",
-    S_s: 1.50,
+    W_empty: 85000, // 85 kips empty weight
+    S_DS: 1.20,
+    S_D1: 0.90,
     S_1: 0.60,
-    F_a: 1.2,
-    F_v: 1.5,
-    T_L: 8.0,
-    riskCategory: "II",
+    R_wi: 3.5,
+    R_wc: 1.0,
   },
   industrial: {
     unitSystem: "US",
-    methodology: "ACI_350_3_01",
+    geometry: "rectangular",
     L: 40,
     B: 30,
     H_L: 12,
     H_w: 14,
-    t_w: 16,
-    t_r: 0,
-    w_add_roof: 0,
-    f_c: 4500,
-    gamma_c: 150,
-    gamma_L: 64,
-    zone: "2B",
-    soilType: "C",
-    importance: "standard",
-    structureType: "unanchored",
-    buriedStatus: "buried",
-    S_s: 1.00,
+    t_w: 0.25,  // 1/4" steel plate
+    f_y: 36000,
+    gamma_L: 64.0,
+    W_empty: 62000, // 62 kips empty weight
+    S_DS: 0.80,
+    S_D1: 0.64,
     S_1: 0.40,
-    F_a: 1.2,
-    F_v: 1.6,
-    T_L: 8.0,
-    riskCategory: "II",
+    R_wi: 2.5,
+    R_wc: 1.0,
   },
   chemical: {
     unitSystem: "SI",
-    methodology: "ACI_350_3_01",
+    geometry: "rectangular",
     L: 8,
     B: 6,
     H_L: 4,
     H_w: 4.8,
-    t_w: 350,
-    t_r: 200,
-    w_add_roof: 1.5,
-    f_c: 28,
-    gamma_c: 23.56,
+    t_w: 8.0,   // 8 mm steel plate
+    f_y: 250,    // 250 MPa yield
     gamma_L: 11.5,
-    zone: "4",
-    soilType: "D",
-    importance: "hazardous",
-    structureType: "fixed_or_hinged",
-    buriedStatus: "on_grade",
-    S_s: 1.80,
+    W_empty: 320.0, // 320 kN empty weight
+    S_DS: 1.50,
+    S_D1: 1.12,
     S_1: 0.75,
-    F_a: 1.0,
-    F_v: 1.5,
-    T_L: 12.0,
-    riskCategory: "III",
+    R_wi: 3.5,
+    R_wc: 1.0,
+  },
+  circular_process: {
+    unitSystem: "US",
+    geometry: "circular",
+    L: 50, // Diameter D
+    B: 0,  // Perpendicular width is hidden/not used
+    H_L: 15,
+    H_w: 18,
+    t_w: 0.3125, // 5/16" steel plate
+    f_y: 36000,
+    gamma_L: 62.4,
+    W_empty: 45000, // 45 kips empty weight
+    S_DS: 1.15,
+    S_D1: 0.85,
+    S_1: 0.55,
+    R_wi: 3.0,
+    R_wc: 1.0,
   }
 };
 
@@ -136,119 +128,90 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-[13px] font-semibold text-[#1D1D1F] tracking-[-0.01em]">Seismic Tank Calculator</h1>
+                <h1 className="text-[13px] font-semibold text-[#1D1D1F] tracking-[-0.01em]">Seismic Steel Tank Calculator</h1>
                 <span className="text-[10px] bg-[#F5F5F7] text-[#6E6E73] font-medium px-2 py-0.5 rounded-full leading-none">
-                  {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"}
+                  ACI 350.3-20
                 </span>
               </div>
-              <p className="text-[11px] text-[#86868B] font-normal tracking-normal">Rectangular Concrete Tank · Base Shear & Overturning Moment</p>
+              <p className="text-[11px] text-[#86868B] font-normal tracking-normal">{inputs.geometry === "circular" ? "Circular" : "Rectangular"} Steel Tank · Base Shear &amp; Overturning Moments</p>
             </div>
           </div>
           
           <div className="flex items-center gap-2.5">
-            <Button
-              onClick={handleGlobalDownloadPDF}
-              variant="default"
-              size="sm"
-              className="flex items-center gap-1.5 transition-all text-[12px] font-semibold bg-[#007AFF] text-white hover:bg-[#0071E3] h-8 rounded-full cursor-pointer select-none px-4"
-              disabled={pdfProgress !== null}
-            >
-              {pdfProgress ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                  <span className="text-[11px]">{pdfProgress}</span>
-                </>
-              ) : (
-                <>
-                  <Download className="w-3.5 h-3.5 shrink-0" />
-                  <span>Download PDF</span>
-                </>
-              )}
-            </Button>
-            
-            <div className="h-4 w-px bg-black/[0.08] hidden sm:block"></div>
             <div className="hidden sm:flex items-center gap-1.5 text-[#34C759] font-medium text-[11px] py-1.5 px-3 bg-[#34C759]/[0.08] rounded-full select-none">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Code Compliant</span>
+              <span>Steel Code Compliant</span>
             </div>
           </div>
         </div>
       </header>
-
-      {/* Main Container Stage */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-4">
-        
-        {/* Top welcome explanation card */}
-        <Card className="border-black/[0.06] bg-white rounded-2xl print:hidden" style={{ boxShadow: '0 0 0 0.5px rgba(0,0,0,0.03), 0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.03)' }}>
-          <CardContent className="p-5 md:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
-            <div className="space-y-2">
-              <h2 className="text-[14px] font-semibold text-[#1D1D1F] flex items-center gap-2 tracking-[-0.01em]">
-                <Waves className="w-4 h-4 text-[#007AFF]" />
-                Hydrodynamic Sloshing & Impulsive Estimator
-              </h2>
-              <p className="text-[12px] text-[#86868B] leading-[1.6] max-w-3xl font-normal">
-                Per {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"}, fluid inside storage structures separates into an <strong className="text-[#1D1D1F] font-medium">impulsive component</strong> (vibrating in-phase with walls) and a <strong className="text-[#1D1D1F] font-medium">convective component</strong> (sloshing out-of-phase on virtual springs). This tool calculates peak base shear, wall moments, and overturning moments.
-              </p>
-            </div>
-            
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="text-[11px] text-[#6E6E73] font-medium shrink-0 flex items-center justify-center gap-1.5 bg-[#F5F5F7] py-2 px-3.5 rounded-full select-none">
-                <Compass className="w-3.5 h-3.5 text-[#86868B]" />
-                Municipal Engineering
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Layout Grid: Left holds inputs, Right holds diagram */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:block print:space-y-6">
-          
-          {/* Inputs Section */}
-          <section className="space-y-6 print:hidden">
-            <SeismicInputs
-              inputs={inputs}
-              onChange={setInputs}
-              onLoadPreset={handleLoadPreset}
-            />
-          </section>
-
-          {/* Interactive Visual Block & Diagram */}
-          <section className="space-y-6 lg:sticky lg:top-20 print:hidden">
-            <div className="h-full">
-              <TankDiagram
-                inputs={inputs}
-                results={results}
-              />
-            </div>
-          </section>
-        </div>
-
-        {/* Dynamic Parameter Charts (Full-Width) */}
-        <div className="print:hidden">
-          <ParameterCharts
-            inputs={inputs}
-            results={results}
-          />
-        </div>
-
-        {/* Audit Submittal Calculation Report */}
-        <section className="col-span-full">
-          <SeismicReport
-            inputs={inputs}
-            results={results}
-            pdfProgress={pdfProgress}
-            setPdfProgress={setPdfProgress}
-            triggerPdfDownloadRef={triggerPdfDownloadRef}
-          />
-        </section>
-        
-      </main>
-
-      {/* Bottom Footer */}
-      <footer className="mt-12 text-center text-[11px] text-[#86868B] max-w-7xl mx-auto px-4 print:hidden font-normal">
-        <p>© 2026 Seismic Design Tool · {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"} · Rectangular Concrete Tank</p>
-      </footer>
-
-    </div>
+ 
+       {/* Main Container Stage */}
+       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-4">
+         
+         {/* Top welcome explanation card */}
+         <Card className="border-black/[0.06] bg-white rounded-2xl print:hidden" style={{ boxShadow: '0 0 0 0.5px rgba(0,0,0,0.03), 0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.03)' }}>
+           <CardContent className="p-5 md:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
+             <div className="space-y-2">
+               <h2 className="text-[14px] font-semibold text-[#1D1D1F] flex items-center gap-2 tracking-[-0.01em]">
+                 <Waves className="w-4 h-4 text-[#007AFF]" />
+                 Steel Tank Dynamic Sloshing &amp; Stability Estimator
+               </h2>
+               <p className="text-[12px] text-[#86868B] leading-[1.6] max-w-3xl font-normal">
+                 Per ACI 350.3-20 standard, fluid inside {inputs.geometry === "circular" ? "circular cylindrical" : "rectangular"} storage structures separates into a rigid <strong className="text-[#1D1D1F] font-medium">impulsive component</strong> and a sloshing <strong className="text-[#1D1D1F] font-medium">convective component</strong>. This engineering software analyzes peak base shear, convective periods, sloshing wave heights, and dynamic overturning moments.
+               </p>
+             </div>
+             
+             <div className="flex items-center gap-3 shrink-0">
+               <div className="text-[11px] text-[#6E6E73] font-medium shrink-0 flex items-center justify-center gap-1.5 bg-[#F5F5F7] py-2 px-3.5 rounded-full select-none">
+                 <Compass className="w-3.5 h-3.5 text-[#86868B]" />
+                 Industrial Steel Containment
+               </div>
+             </div>
+           </CardContent>
+         </Card>
+ 
+         {/* Layout Grid: Left holds inputs, Right holds diagram */}
+         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:block print:space-y-6">
+           
+           {/* Inputs Section */}
+           <section className="space-y-6 print:hidden">
+             <SeismicInputs
+               inputs={inputs}
+               onChange={setInputs}
+               onLoadPreset={handleLoadPreset}
+             />
+           </section>
+ 
+           {/* Interactive Visual Block & Diagram */}
+           <section className="space-y-6 lg:sticky lg:top-20 print:hidden">
+             <div className="h-full">
+               <TankDiagram
+                 inputs={inputs}
+                 results={results}
+               />
+             </div>
+           </section>
+         </div>
+ 
+         {/* Audit Submittal Calculation Report */}
+         <section className="col-span-full">
+           <SeismicReport
+             inputs={inputs}
+             results={results}
+             pdfProgress={pdfProgress}
+             setPdfProgress={setPdfProgress}
+             triggerPdfDownloadRef={triggerPdfDownloadRef}
+           />
+         </section>
+         
+       </main>
+ 
+       {/* Bottom Footer */}
+       <footer className="mt-12 text-center text-[11px] text-[#86868B] max-w-7xl mx-auto px-4 print:hidden font-normal">
+         <p>© 2026 Seismic Design Tool · ACI 350.3-20 · {inputs.geometry === "circular" ? "Circular" : "Rectangular"} Steel Tank Support</p>
+       </footer>
+ 
+     </div>
   );
 }

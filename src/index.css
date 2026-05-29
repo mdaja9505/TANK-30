@@ -142,6 +142,57 @@ body {
   * {
     @apply border-border outline-ring/50;
   }
+  
+  /* Aggressive Tailwind Preflight protection for offline KaTeX fallback */
+  .katex, .katex * {
+    border-color: currentColor;
+    line-height: normal !important;
+    box-sizing: content-box !important; /* KaTeX relies on standard W3C content-box metrics */
+  }
+
+  /* Specifically restore fraction lines and over/underlines in KaTeX */
+  .katex .frac-line,
+  .katex .overline .overline-line,
+  .katex .underline .underline-line {
+    border-bottom-width: 0.04em !important;
+    border-bottom-style: solid !important;
+    border-bottom-color: currentColor !important;
+    display: inline-block !important;
+    width: 100% !important;
+  }
+  
+  .katex .sqrt .sqrt-line {
+    border-top-width: 0.04em !important;
+    border-top-style: solid !important;
+    border-top-color: currentColor !important;
+  }
+
+  /* MathJax SVG layout styling overrides to prevent any overlaps or clipping */
+  mjx-container[jax="SVG"] {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  mjx-container[jax="SVG"][display="true"] {
+    display: flex !important;
+    width: 100% !important;
+    margin: 0.8em 0 !important;
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+  }
+
+  mjx-container[jax="SVG"] > svg {
+    max-width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 auto !important;
+    display: block !important;
+  }
+  
   body {
     @apply bg-background text-foreground;
     -webkit-print-color-adjust: exact !important;
@@ -158,7 +209,38 @@ body {
     color: #000000 !important;
   }
   * {
-    border-color: #94a3b8 !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  /* Prevent card components and dynamic step accordion panels from splitting awkwardly across sheets */
+  .card, 
+  div[class*="card"], 
+  div[class*="Card"],
+  .step-content-container,
+  .pdf-math-block,
+  .math-container,
+  .katex,
+  .katex-display,
+  mjx-container,
+  svg,
+  canvas,
+  pre {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  /* Keep section headers linked to their subsequent content block */
+  h1, h2, h3, h4, h5, h6,
+  [class*="CardHeader"],
+  .step-header-button {
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+
+  /* Ensure engineering calculations, text paragraphs, list items, and tables remain intact */
+  p, li, tr, td, th, table, thead, tbody {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
 }
 
@@ -438,4 +520,84 @@ body {
 
 .apple-text-tertiary {
   color: #86868B;
+}
+
+/* ─── PDF Export Quality Styles ───────────────────────────── */
+
+/* Ensure KaTeX renders at proper scale inside PDF containers */
+#pdf-page-1 .katex,
+#pdf-page-2 .katex,
+#pdf-page-3 .katex,
+#pdf-page-4 .katex {
+  font-size: 1.05em !important;
+  color: #0f172a !important;
+}
+
+#pdf-page-1 .katex-display,
+#pdf-page-2 .katex-display,
+#pdf-page-3 .katex-display,
+#pdf-page-4 .katex-display {
+  margin: 0.35em 0 !important;
+}
+
+/* Force high-contrast text in PDF containers */
+#pdf-page-1,
+#pdf-page-2,
+#pdf-page-3,
+#pdf-page-4 {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#pdf-page-1 *,
+#pdf-page-2 *,
+#pdf-page-3 *,
+#pdf-page-4 * {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* PDF math block compact styling - override page-specific larger sizing for both KaTeX and MathJax */
+#pdf-page-1 .pdf-math-block .katex,
+#pdf-page-2 .pdf-math-block .katex,
+#pdf-page-3 .pdf-math-block .katex,
+#pdf-page-4 .pdf-math-block .katex,
+#pdf-page-1 .pdf-math-block mjx-container[jax="SVG"],
+#pdf-page-2 .pdf-math-block mjx-container[jax="SVG"],
+#pdf-page-3 .pdf-math-block mjx-container[jax="SVG"],
+#pdf-page-4 .pdf-math-block mjx-container[jax="SVG"] {
+  font-size: 0.82em !important;
+}
+
+#pdf-page-1 .pdf-math-block .katex-display,
+#pdf-page-2 .pdf-math-block .katex-display,
+#pdf-page-3 .pdf-math-block .katex-display,
+#pdf-page-4 .pdf-math-block .katex-display,
+#pdf-page-1 .pdf-math-block mjx-container[display="true"],
+#pdf-page-2 .pdf-math-block mjx-container[display="true"],
+#pdf-page-3 .pdf-math-block mjx-container[display="true"],
+#pdf-page-4 .pdf-math-block mjx-container[display="true"] {
+  margin: 0.15em 0 !important;
+}
+
+/* Crisp table borders in PDF */
+#pdf-page-1 table,
+#pdf-page-2 table,
+#pdf-page-3 table,
+#pdf-page-4 table {
+  border-collapse: collapse;
+}
+
+#pdf-page-1 td,
+#pdf-page-2 td,
+#pdf-page-3 td,
+#pdf-page-4 td {
+  border-color: #e2e8f0 !important;
+}
+
+/* PDF SVG text clarity */
+.print-report-root svg text {
+  text-rendering: geometricPrecision;
+  -webkit-font-smoothing: antialiased;
 }

@@ -16,13 +16,16 @@ import {
   ShieldAlert,
   Ruler,
   Layers,
-  LineChart,
   Grid3X3,
   Calendar,
   User,
   Hash,
   Download,
-  Loader2
+  Loader2,
+  Anchor,
+  Flame,
+  Weight,
+  Waves
 } from "lucide-react";
 import { 
   Card, 
@@ -163,7 +166,6 @@ function sanitizeAllDocumentStylesForPDF(): () => void {
   const disabledSheets: { node: HTMLStyleElement | HTMLLinkElement; originalDisabled: boolean }[] = [];
   const tempStyleElements: HTMLStyleElement[] = [];
 
-  // Overriding getComputedStyle is highly effective for html2canvas to resolve computed CSS variables mapping to oklch or oklab colors in Tailwind CSS v4.
   const originalGetComputedStyle = window.getComputedStyle;
   try {
     window.getComputedStyle = function(el, pseudoElt) {
@@ -180,7 +182,6 @@ function sanitizeAllDocumentStylesForPDF(): () => void {
                 return res;
               };
             }
-            // Use Reflect.get without the receiver argument to avoid native getter binding errors
             const value = Reflect.get(target, prop);
             if (typeof value === "function") {
               return value.bind(target);
@@ -239,7 +240,6 @@ function sanitizeAllDocumentStylesForPDF(): () => void {
   }
 
   return () => {
-    // Restore window.getComputedStyle
     try {
       window.getComputedStyle = originalGetComputedStyle;
     } catch (e) {
@@ -272,15 +272,16 @@ export default function SeismicReport({
   setPdfProgress: externalSetPdfProgress,
   triggerPdfDownloadRef
 }: SeismicReportProps) {
-  // Toggle states for steps accordions (used for screen view)
+  // Toggle states for steps accordions
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({
     step1: true,
-    step2: false,
-    step3: true,
+    step2: true,
+    step3: false,
     step4: false,
     step5: true,
     step6: false,
     step7: true,
+    stepChecks: true,
   });
 
   const toggleStep = (stepKey: string) => {
@@ -299,18 +300,7 @@ export default function SeismicReport({
       step5: true,
       step6: true,
       step7: true,
-    });
-  };
-
-  const handleCollapseAll = () => {
-    setExpandedSteps({
-      step1: false,
-      step2: false,
-      step3: false,
-      step4: false,
-      step5: false,
-      step6: false,
-      step7: false,
+      stepChecks: true,
     });
   };
 
@@ -318,8 +308,7 @@ export default function SeismicReport({
   const forceUnit = isUS ? "lb" : "kN";
   const lenUnit = isUS ? "ft" : "m";
   const thickUnit = isUS ? "in" : "mm";
-  const densityUnitVal = isUS ? "slugs/ft³" : "kN-s²/m⁴";
-  const stiffnessUnit = isUS ? "lb/ft²" : "kPa";
+  const stiffnessUnit = isUS ? "lb/ft\u00B2" : "kPa";
 
   // Formatter helpers
   const fmtForce = (lbsOrKn: number) => {
@@ -350,7 +339,16 @@ export default function SeismicReport({
     setPdfProgress("Compiling structural specifications...");
     let restoreStyles: (() => void) | null = null;
     try {
-      // Intercept and translate oklch standard CSS rules before html2canvas crawls the DOM style rules
+      // Ensure MathJax has completed any pending renders before capturing
+      const win = window as any;
+      if (win.MathJax && win.MathJax.startup && win.MathJax.startup.promise) {
+        setPdfProgress("Synchronizing vector mathematics...");
+        await win.MathJax.startup.promise;
+      } else {
+        // Fallback delay to let math engine settle
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+
       restoreStyles = sanitizeAllDocumentStylesForPDF();
 
       const pdf = new jsPDF({
@@ -360,19 +358,18 @@ export default function SeismicReport({
         compress: true
       });
       
-      const pageIds = ["pdf-page-1", "pdf-page-2", "pdf-page-3"];
+      const pageIds = ["pdf-page-1", "pdf-page-2", "pdf-page-3", "pdf-page-4"];
       
       for (let i = 0; i < pageIds.length; i++) {
-        setPdfProgress(`Capturing Page ${i + 1} of ${pageIds.length}...`);
+        setPdfProgress(`Rendering Page ${i + 1} of ${pageIds.length}...`);
         const pageEl = document.getElementById(pageIds[i]);
         if (!pageEl) {
           console.error(`Page ${pageIds[i]} was not found in DOM`);
           continue;
         }
         
-        // Render section to canvas at ultra high density
         const canvas = await html2canvas(pageEl, {
-          scale: 3, // Increased scale for maximum high-resolution printing sharpness
+          scale: 3.5, 
           useCORS: true,
           logging: false,
           backgroundColor: "#ffffff",
@@ -388,11 +385,11 @@ export default function SeismicReport({
           pdf.addPage();
         }
         
-        pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight, undefined, "NONE"); // Use NONE instead of FAST for sharp rendering
+        pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight, undefined, "NONE");
       }
       
       setPdfProgress("Exporting submittal package...");
-      const filename = `ACI-350.3_Seismic_Design_Report_${inputs.unitSystem}.pdf`;
+      const filename = `ACI-350.3-20_Seismic_Steel_Report_${inputs.unitSystem}.pdf`;
       pdf.save(filename);
       setPdfProgress(null);
     } catch (err) {
@@ -418,6 +415,7 @@ export default function SeismicReport({
   });
 
   const renderPrintableSVG = () => {
+    const isCircular = inputs.geometry === "circular";
     const scaleL = inputs.L;
     const scaleHw = inputs.H_w;
     const scaleHL = inputs.H_L;
@@ -435,7 +433,6 @@ export default function SeismicReport({
     const maxH = Math.max(scaleHw, scaleHL) || 10;
     const maxL = scaleL || 10;
     const yScale = dH / maxH;
-    // Cap tank width to ~75% of drawing area so labels always have room
     const xScale = Math.min((dW * 0.75) / maxL, yScale * 1.4);
 
     const tankW = scaleL * xScale;
@@ -454,18 +451,52 @@ export default function SeismicReport({
 
     const hiY = origY - results.h_i * yScale;
     const hcY = origY - results.h_c * yScale;
+    const hsY = origY - results.h_w * yScale;
 
-    // Anti-clash: offset label positions if force arrows are too close vertically
-    const minSep = 18;
-    let hiLabelY = hiY;
-    let hcLabelY = hcY;
-    if (Math.abs(hiY - hcY) < minSep) {
-      const mid = (hiY + hcY) / 2;
-      hiLabelY = mid + minSep / 2;
-      hcLabelY = mid - minSep / 2;
+    // Anti-clash separation for dynamic lateral force arrows & text labels
+    const minArrowSep = 22; // Minimum vertical separation in pixels
+    const adjustedArrows = [
+      { id: "shell", y: hsY },
+      { id: "convective", y: hcY },
+      { id: "impulsive", y: hiY }
+    ].sort((a, b) => a.y - b.y);
+
+    for (let i = 1; i < adjustedArrows.length; i++) {
+      if (adjustedArrows[i].y - adjustedArrows[i - 1].y < minArrowSep) {
+        adjustedArrows[i].y = adjustedArrows[i - 1].y + minArrowSep;
+      }
     }
 
+    const adjY = {
+      shell: adjustedArrows.find(h => h.id === "shell")!.y,
+      convective: adjustedArrows.find(h => h.id === "convective")!.y,
+      impulsive: adjustedArrows.find(h => h.id === "impulsive")!.y
+    };
+
     const fontStack = "-apple-system, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif";
+
+    const renderPdfArrow = (labelNode: React.ReactNode, forceVal: number, hLabel: string, hVal: number, color: string, colorKey: string, adjYVal: number) => {
+      const physY = origY - hVal * yScale;
+      const endX = origX - 15;
+      const startX = origX - 85;
+      
+      return (
+        <g key={colorKey}>
+          <path d={`M ${endX} ${adjYVal} L ${origX} ${physY}`} fill="none" stroke={color} strokeWidth="1.25" opacity="0.4" strokeDasharray="2,2" />
+          <circle cx={origX} cy={physY} r="2.5" fill={color} />
+          
+          <line x1={startX} y1={adjYVal} x2={endX} y2={adjYVal} stroke={color} strokeWidth="2.5" strokeLinecap="round" markerEnd={`url(#arrow-pb-${colorKey})`} />
+          
+          <text x={startX - 8} y={adjYVal} textAnchor="end" fill={color} fontSize="10.5" fontFamily={fontStack} fontWeight="700">
+            {labelNode} = {fmtPltForce(forceVal)}
+          </text>
+          
+          <text x={startX - 8} y={adjYVal + 11} textAnchor="end" fill="#6E6E73" fontSize="9" fontFamily={fontStack} fontWeight="500">
+            @ {hLabel} = {hVal.toFixed(2)} {uFact}
+          </text>
+        </g>
+      );
+    };
 
     return (
       <svg viewBox={`0 0 ${boxW} ${boxH}`} style={{ width: "100%", height: "260px", background: "#FAFAFA", border: "1px solid #E5E5EA", borderRadius: "10px", fontRendering: "geometricPrecision" }}>
@@ -483,16 +514,32 @@ export default function SeismicReport({
           <marker id="arrow-pb-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
             <path d="M 0 1 L 8 5 L 0 9 z" fill="#AF52DE" />
           </marker>
+          <marker id="arrow-pb-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+            <path d="M 0 1 L 8 5 L 0 9 z" fill="#007AFF" />
+          </marker>
         </defs>
 
         <rect width="100%" height="100%" fill="url(#pdf-dot-grid)" />
 
         {/* Liquid */}
-        <rect x={origX} y={liqY} width={tankW} height={liquidH} fill="url(#pdf-liquid-grad)" stroke="#007AFF" strokeWidth="1.5" rx="1.5" />
+        {isCircular ? (
+          <g>
+            <rect x={origX} y={liqY} width={tankW} height={liquidH} fill="url(#pdf-liquid-grad)" opacity="0.9" />
+            <ellipse cx={origX + tankW / 2} cy={liqY} rx={tankW / 2} ry={Math.max(6, results.d_max * yScale * 0.2)} fill="url(#pdf-liquid-grad)" stroke="#007AFF" strokeWidth="1.25" opacity="0.95" />
+          </g>
+        ) : (
+          <rect x={origX} y={liqY} width={tankW} height={liquidH} fill="url(#pdf-liquid-grad)" stroke="#007AFF" strokeWidth="1.5" rx="1.5" />
+        )}
 
-        {/* Walls */}
-        <rect x={origX - 6} y={topY} width="6" height={tankH} rx="1" fill="#D1D1D6" stroke="#8E8E93" strokeWidth="1.0" />
-        <rect x={origX + tankW} y={topY} width="6" height={tankH} rx="1" fill="#D1D1D6" stroke="#8E8E93" strokeWidth="1.0" />
+        {isCircular && (
+          <g opacity="0.15">
+            <ellipse cx={origX + tankW / 2} cy={origY} rx={tankW / 2} ry={12} fill="none" stroke="#1e293b" strokeWidth="0.5" />
+          </g>
+        )}
+
+        {/* Thin Steel Shell Walls */}
+        <rect x={origX - 3} y={topY} width="3" height={tankH} rx="0.5" fill="#475569" stroke="#1e293b" strokeWidth="0.5" />
+        <rect x={origX + tankW} y={topY} width="3" height={tankH} rx="0.5" fill="#475569" stroke="#1e293b" strokeWidth="0.5" />
 
         {/* Foundation */}
         <rect x={origX - 10} y={origY} width={tankW + 20} height="8" rx="1.5" fill="#AEAEB2" stroke="#8E8E93" strokeWidth="1.0" />
@@ -505,39 +552,44 @@ export default function SeismicReport({
           return <line key={i} x1={px} y1={origY + 8} x2={px - 4} y2={origY + 14} stroke="#D1D1D6" strokeWidth="0.75" />;
         })}
 
-        {/* Dimension L */}
+        {/* Steel plate roof cap */}
+        {isCircular ? (
+          <ellipse cx={origX + tankW / 2} cy={topY} rx={tankW / 2 + 4} ry={12} fill="#475569" stroke="#1e293b" strokeWidth="1.25" />
+        ) : (
+          <rect x={origX - 4} y={topY - 2} width={tankW + 8} height="2" rx="0.5" fill="#475569" stroke="#1e293b" strokeWidth="0.5" />
+        )}
+        <text x={origX + tankW / 2} y={topY - 14} textAnchor="middle" fill="#86868B" fontWeight="600" fontSize="9" fontFamily={fontStack} letterSpacing="0.02em">
+          STEEL SHELL &amp; ROOF
+        </text>
+
+        {/* Dimension L or D */}
         <line x1={origX} y1={origY + 18} x2={origX + tankW} y2={origY + 18} stroke="#86868B" strokeWidth="1.0" />
         <line x1={origX} y1={origY + 13} x2={origX} y2={origY + 23} stroke="#86868B" strokeWidth="1.0" />
         <line x1={origX + tankW} y1={origY + 13} x2={origX + tankW} y2={origY + 23} stroke="#86868B" strokeWidth="1.0" />
-        <text x={origX + tankW / 2} y={origY + 36} textAnchor="middle" fill="#6E6E73" fontSize="12" fontFamily={fontStack} fontWeight="600">
-          L = {inputs.L} {uFact}
+        <text x={origX + tankW / 2} y={origY + 36} textAnchor="middle" fill="#6E6E73" fontSize="11" fontFamily={fontStack} fontWeight="600">
+          {isCircular ? `D = ${inputs.L} ${uFact}` : `L = ${inputs.L} ${uFact}`}
         </text>
 
-        {/* Dimension Hw */}
-        <line x1={origX - 14} y1={origY} x2={origX - 14} y2={topY} stroke="#86868B" strokeWidth="1.0" />
-        <line x1={origX - 19} y1={origY} x2={origX - 9} y2={origY} stroke="#86868B" strokeWidth="1.0" />
-        <line x1={origX - 19} y1={topY} x2={origX - 9} y2={topY} stroke="#86868B" strokeWidth="1.0" />
-        <text x={origX - 22} y={(origY + topY) / 2 + 4} textAnchor="end" fill="#6E6E73" fontSize="12" fontFamily={fontStack} fontWeight="600">
-          H<tspan baselineShift="sub" fontSize="9">w</tspan> = {inputs.H_w} {uFact}
+        {/* Dimension HL (liquid depth) - Positioned on right side of tank */}
+        <line x1={origX + tankW + 18} y1={origY} x2={origX + tankW + 18} y2={liqY} stroke="#007AFF" strokeWidth="1.0" strokeDasharray="2,3" opacity="0.8" />
+        <line x1={origX + tankW + 13} y1={liqY} x2={origX + tankW + 23} y2={liqY} stroke="#007AFF" strokeWidth="1.0" />
+        <line x1={origX + tankW + 13} y1={origY} x2={origX + tankW + 23} y2={origY} stroke="#007AFF" strokeWidth="1.0" />
+        <text x={origX + tankW + 26} y={(origY + liqY) / 2 + 4} textAnchor="start" fill="#007AFF" fontSize="10.5" fontFamily={fontStack} fontWeight="700">
+          H<tspan baselineShift="sub" fontSize="7.5">L</tspan> = {inputs.H_L} {uFact}
         </text>
 
-        {/* Dimension HL */}
-        <line x1={origX + tankW + 14} y1={origY} x2={origX + tankW + 14} y2={liqY} stroke="#007AFF" strokeWidth="1.0" strokeDasharray="2,3" opacity="0.75" />
-        <line x1={origX + tankW + 9} y1={liqY} x2={origX + tankW + 19} y2={liqY} stroke="#007AFF" strokeWidth="1.0" />
-        <text x={origX + tankW + 22} y={(origY + liqY) / 2 + 4} textAnchor="start" fill="#007AFF" fontSize="12" fontFamily={fontStack} fontWeight="600">
-          H<tspan baselineShift="sub" fontSize="9">L</tspan> = {inputs.H_L} {uFact}
+        {/* Dimension Hw (wall height) - Positioned on far right to isolate from left side forces */}
+        <line x1={origX + tankW + 64} y1={origY} x2={origX + tankW + 64} y2={topY} stroke="#86868B" strokeWidth="1.0" />
+        <line x1={origX + tankW + 59} y1={origY} x2={origX + tankW + 69} y2={origY} stroke="#86868B" strokeWidth="1.0" />
+        <line x1={origX + tankW + 59} y1={topY} x2={origX + tankW + 69} y2={topY} stroke="#86868B" strokeWidth="1.0" />
+        <text x={origX + tankW + 72} y={(origY + topY) / 2 + 4} textAnchor="start" fill="#6E6E73" fontSize="10.5" fontFamily={fontStack} fontWeight="700">
+          H<tspan baselineShift="sub" fontSize="7.5">w</tspan> = {inputs.H_w} {uFact}
         </text>
 
-        {/* Force arrows with anti-clash labels */}
-        <line x1={origX - 50} y1={hiY} x2={origX - 6} y2={hiY} stroke="#FF3B30" strokeWidth="2.5" strokeLinecap="round" markerEnd="url(#arrow-pb-red)" />
-        <text x={origX - 55} y={hiLabelY + 4} textAnchor="end" fill="#FF3B30" fontSize="12" fontFamily={fontStack} fontWeight="700">
-          P<tspan baselineShift="sub" fontSize="9">i</tspan> = {fmtPltForce(results.P_i)}
-        </text>
-
-        <line x1={origX - 50} y1={hcY} x2={origX - 6} y2={hcY} stroke="#AF52DE" strokeWidth="2.5" strokeLinecap="round" markerEnd="url(#arrow-pb-purple)" />
-        <text x={origX - 55} y={hcLabelY + 4} textAnchor="end" fill="#AF52DE" fontSize="12" fontFamily={fontStack} fontWeight="700">
-          P<tspan baselineShift="sub" fontSize="9">c</tspan> = {fmtPltForce(results.P_c)}
-        </text>
+        {/* Dynamic Force Arrows - Positioned on the left side with generous clearance to prevent clashing */}
+        {renderPdfArrow(<tspan>P<tspan baselineShift="sub" fontSize="7.5">i</tspan></tspan>, results.P_i, "h_i", results.h_i, "#FF3B30", "red", adjY.impulsive)}
+        {renderPdfArrow(<tspan>P<tspan baselineShift="sub" fontSize="7.5">c</tspan></tspan>, results.P_c, "h_c", results.h_c, "#AF52DE", "purple", adjY.convective)}
+        {renderPdfArrow(<tspan>P<tspan baselineShift="sub" fontSize="7.5">s</tspan></tspan>, results.P_s, "h_s", results.h_w, "#007AFF", "blue", adjY.shell)}
       </svg>
     );
   };
@@ -560,13 +612,11 @@ export default function SeismicReport({
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          /* Hide all interactive screen elements */
           .screen-report-card,
           .screen-report-steps,
           .screen-report-safety {
             display: none !important;
           }
-          /* Override hidden print pages container to fit perfectly on printed page */
           .print-report-root {
             position: static !important;
             left: 0 !important;
@@ -579,20 +629,43 @@ export default function SeismicReport({
             user-select: auto !important;
             background-color: white !important;
           }
-          #pdf-page-1, #pdf-page-2, #pdf-page-3 {
+          #pdf-page-1, #pdf-page-2, #pdf-page-3, #pdf-page-4 {
             width: 210mm !important;
-            height: 297mm !important;
-            padding: 10mm 12mm 10mm 12mm !important;
+            height: 100vh !important;
+            max-height: 100vh !important;
+            min-height: 0 !important;
+            padding: 5mm 10mm 5mm 10mm !important;
             box-sizing: border-box !important;
             page-break-after: always !important;
             break-after: page !important;
             page-break-inside: avoid !important;
-            break-inside: avoid !important;
+            break-inside: avoid-page !important;
             border: none !important;
             box-shadow: none !important;
             background-color: white !important;
             margin: 0 auto !important;
             position: relative !important;
+            overflow: hidden !important;
+          }
+          #pdf-page-4 {
+            page-break-after: avoid !important;
+            break-after: avoid !important;
+          }
+          /* Reset parent layout wrappers to prevent top spacing causing blank page */
+          html, body, #root, div.min-h-screen, main, section {
+            margin: 0 !important;
+            padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+            background: white !important;
+            height: auto !important;
+            min-height: 0 !important;
+          }
+          /* Force hide the empty layout grid in print mode */
+          .grid.print\:block {
+            display: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
           }
         }
       `}</style>
@@ -606,7 +679,7 @@ export default function SeismicReport({
               Engineering Calculation Submittal Report
             </CardTitle>
             <CardDescription className="text-xs text-muted-foreground">
-              Comprehensive numerical audit trail derived in accordance with ACI 350.3-01 specifications
+              Comprehensive numerical audit trail derived in accordance with ACI 350.3-20 specifications
             </CardDescription>
           </div>
           
@@ -621,13 +694,11 @@ export default function SeismicReport({
               Expand All
             </Button>
             
-
-
             <Button
               onClick={handlePrint}
               variant="outline"
               size="sm"
-              className="flex items-center gap-1.5 text-xs font-bold h-8 border-border hover:bg-accent"
+              className="flex items-center gap-1.5 text-xs font-bold h-8 border-border hover:bg-accent cursor-pointer"
               disabled={pdfProgress !== null}
               title="Open browser print dialog"
             >
@@ -637,15 +708,15 @@ export default function SeismicReport({
           </div>
         </CardHeader>
 
-        {/* Dynamic professional structural report metadata (visible in print too!) */}
+        {/* Dynamic professional structural report metadata */}
         <div className="bg-muted/30 grid grid-cols-2 md:grid-cols-4 gap-4 p-4 border-t border-b border-border font-sans text-[11px] text-muted-foreground">
           <div className="flex items-center gap-1.5 min-w-0">
             <Grid3X3 className="w-3.5 h-3.5 text-primary shrink-0" />
-            <span className="truncate"><strong>Standard:</strong> ACI 350.3-01 Code</span>
+            <span className="truncate"><strong>Standard:</strong> ACI 350.3-20 Code</span>
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <Hash className="w-3.5 h-3.5 text-primary shrink-0" />
-            <span className="truncate"><strong>Structure:</strong> Rectangular Concrete</span>
+            <span className="truncate"><strong>Structure:</strong> {inputs.geometry === "circular" ? "Circular" : "Rectangular"} Steel Tank</span>
           </div>
           <div className="flex items-center gap-1.5 min-w-0">
             <User className="w-3.5 h-3.5 text-primary shrink-0" />
@@ -657,7 +728,7 @@ export default function SeismicReport({
           </div>
         </div>
 
-        {/* Primary Key Summary Cards Grid using shadcn styles */}
+        {/* Primary Key Summary Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x border-b border-border">
           <div className="p-4 flex flex-col justify-between">
             <div>
@@ -670,7 +741,7 @@ export default function SeismicReport({
             </div>
             <span className="text-[10px] text-muted-foreground block mt-3 flex items-center gap-1 font-sans leading-tight">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span>{((results.V / (results.W_L + results.W_w + (results.W_r || 1))) * 100).toFixed(1)}% of total wet weight</span>
+              <span>{((results.V / (results.W_L + inputs.W_empty)) * 100).toFixed(1)}% of total wet weight</span>
             </span>
           </div>
 
@@ -684,7 +755,7 @@ export default function SeismicReport({
               </span>
             </div>
             <span className="text-[10px] text-muted-foreground block mt-3 font-sans leading-tight">
-              Excludes base slab pressure - used for primary wall design
+              Excludes base slab pressure - used for steel wall plate design
             </span>
           </div>
 
@@ -698,17 +769,9 @@ export default function SeismicReport({
               </span>
             </div>
             <span className="text-[10px] text-muted-foreground block mt-3 font-sans leading-tight">
-              Includes base soil pressure - used for foundation & soil checks
+              Includes base pressures - determines concrete footing &amp; anchorage demands
             </span>
           </div>
-        </div>
-
-        {/* Quick Instructions banner for downloading pristine PDF */}
-        <div className="p-3 bg-primary/5 text-[10.5px] text-muted-foreground border-t border-border flex items-start gap-2.5 print:hidden">
-          <Download className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-          <p className="leading-relaxed">
-            <strong>PDF Export Guide:</strong> Clicking "Download PDF" opens your native browser options. Set major destination to <strong>"Save as PDF"</strong>, turn <strong>ON</strong> <em>"Background Graphics"</em>, and turn <strong>OFF</strong> <em>"Headers and footers"</em> to store a meticulously structured numerical report on your storage drive.
-          </p>
         </div>
       </Card>
 
@@ -719,13 +782,13 @@ export default function SeismicReport({
         <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
           <button
             onClick={() => toggleStep("step1")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
+            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer"
           >
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">1</span>
               <div>
                 <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Equivalent Dynamic Liquid Weights</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 9.2.1 | Equations (9-1) & (9-2)</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 9.2.1 | Equations (9.2.1a) &amp; (9.2.1b)</span>
               </div>
             </div>
             <div className="step-toggle-icon">
@@ -734,56 +797,63 @@ export default function SeismicReport({
           </button>
           
           <div className={`step-content-container ${expandedSteps.step1 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card">
               <p>
-                First compute the total volume and static weight of the design liquid.
-                Fluid weight is computed based on tank internal measurements and process liquid density:
+                Compute total static process liquid weight based on tank geometry ({inputs.geometry === "circular" ? "Inside Diameter D" : "inside dimensions L and B"}) and design depth:
               </p>
               
               <MathEquation 
-                math="W_L = L \cdot B \cdot H_L \cdot \gamma_L"
-                section="ACI 350.3-01 Section 9.2"
+                math={inputs.geometry === "circular"
+                  ? "W_L = \\frac{\\pi \\cdot D^2}{4} \\cdot H_L \\cdot \\gamma_L"
+                  : "W_L = L \\cdot B \\cdot H_L \\cdot \\gamma_L"
+                }
+                section={inputs.geometry === "circular" ? "Section 9.3.1" : "Section 9.2.1"}
                 title="Total Static Liquid Weight"
-                subValue={`WL = ${inputs.L} * ${inputs.B} * ${inputs.H_L} * ${inputs.gamma_L} = ${fmtRawVal(results.W_L)} ${forceUnit} (${fmtForce(results.W_L)})`}
+                subValue={inputs.geometry === "circular"
+                  ? `WL = (pi * ${inputs.L}\u00B2 / 4) * ${inputs.H_L} * ${inputs.gamma_L} = ${fmtRawVal(results.W_L)} ${forceUnit} (${fmtForce(results.W_L)})`
+                  : `WL = ${inputs.L} * ${inputs.B} * ${inputs.H_L} * ${inputs.gamma_L} = ${fmtRawVal(results.W_L)} ${forceUnit} (${fmtForce(results.W_L)})`
+                }
               />
 
               <p>
-                The aspect ratio of tank length is L / H_L = {(inputs.L / inputs.H_L).toFixed(3)}.
-                According to the hydrodynamic model, the liquid segment is separated into impulsive and convective components:
+                Aspect ratio of tank {inputs.geometry === "circular" ? "diameter" : "length"} is {inputs.geometry === "circular" ? "D" : "L"} / H_L = {(inputs.L / inputs.H_L).toFixed(3)}.
+                Per ACI 350.3, the fluid is partitioned into impulsive (rigidly accelerating) and convective (sloshing wave) weight components:
               </p>
               
               <MathEquation 
-                math="\frac{W_i}{W_L} = \frac{\tanh\left[0.866 \cdot \frac{L}{H_L}\right]}{0.866 \cdot \frac{L}{H_L}}"
-                section="ACI 350.3-01 Section 9.2.1 | Eq. (9-1)"
-                title="Impulsive Liquid Segment Weight"
+                math={inputs.geometry === "circular"
+                  ? "\\frac{W_i}{W_L} = \\frac{\\tanh\\left[0.866 \\cdot \\frac{D}{H_L}\\right]}{0.866 \\cdot \\frac{D}{H_L}}"
+                  : "\\frac{W_i}{W_L} = \\frac{\\tanh\\left[0.866 \\cdot \\frac{L}{H_L}\\right]}{0.866 \\cdot \\frac{L}{H_L}}"
+                }
+                section={inputs.geometry === "circular" ? "Section 9.3.1 & Eq. (9.3-1)" : "Eq. (9.2.1a)"}
+                title="Impulsive Fluid Component Weight"
                 subValue={`Ratio = ${(results.W_i / results.W_L).toFixed(4)} => Wi = ${fmtRawVal(results.W_i)} ${forceUnit} (${((results.W_i/results.W_L)*100).toFixed(1)}% of WL)`}
               />
 
               <MathEquation 
-                math="\frac{W_c}{W_L} = 0.264 \cdot \frac{L}{H_L} \cdot \tanh\left[3.16 \cdot \frac{H_L}{L}\right]"
-                section="ACI 350.3-01 Section 9.2.1 | Eq. (9-2)"
-                title="Convective Liquid Segment Weight"
+                math={inputs.geometry === "circular"
+                  ? "\\frac{W_c}{W_L} = 0.230 \\cdot \\frac{D}{H_L} \\cdot \\tanh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]"
+                  : "\\frac{W_c}{W_L} = 0.264 \\cdot \\frac{L}{H_L} \\cdot \\tanh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]"
+                }
+                section={inputs.geometry === "circular" ? "Section 9.3.1 & Eq. (9.3-2)" : "Eq. (9.2.1b)"}
+                title="Convective Fluid Component Weight"
                 subValue={`Ratio = ${(results.W_c / results.W_L).toFixed(4)} => Wc = ${fmtRawVal(results.W_c)} ${forceUnit} (${((results.W_c/results.W_L)*100).toFixed(1)}% of WL)`}
               />
-
-              <div className="p-2 border border-border bg-muted/20 text-muted-foreground text-[11px] rounded-lg">
-                <strong>Physics Note:</strong> If the tank is long (large L/H_L ratio), most stored liquid vibrates impulsively with the base, and convective sloshing weight becomes negligible.
-              </div>
             </CardContent>
           </div>
         </Card>
 
-        {/* Step 2: Wall Mass */}
+        {/* Step 2: Tank Empty Weight */}
         <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden break-inside-avoid shadow-xs">
           <button
             onClick={() => toggleStep("step2")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
+            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer"
           >
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">2</span>
               <div>
-                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Wall Inertia & Effective Dynamic Mass</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 9.5.1 | Equation (9-34)</span>
+                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Tank Structural Dead Load Weight</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Manual Weight Integration</span>
               </div>
             </div>
             <div className="step-toggle-icon">
@@ -792,113 +862,97 @@ export default function SeismicReport({
           </button>
           
           <div className={`step-content-container ${expandedSteps.step2 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card">
               <p>
-                The total weight of concrete walls (W_w) is computed based on geometry. Average wall thickness t_w = {inputs.t_w} {thickUnit}, wall height H_w = {inputs.H_w} {lenUnit}.
-                The parallel and perpendicular wall segments are calculated using wall dimensions and concrete density.
+                This steel tank support system utilizes a direct, manually input <strong>Tank Empty Weight</strong> representing the structural dead load:
               </p>
 
               <MathEquation 
-                math="W_w = 2 \cdot W_{\text{para}} + 2 \cdot W_{\text{perp}}"
-                section="ACI 350.3-01 Section 9.5.1"
-                title="Total Dry Walls Weight"
-                subValue={`Wperp (one wall) = ${fmtRawVal(results.W_w_perp)} ${forceUnit} | Total Ww = ${fmtRawVal(results.W_w)} ${forceUnit}`}
+                math={"W_{\\text{empty}} = \\text{Input self-weight (dead load)}"}
+                section="W_empty Integration"
+                title="Design Structural Empty Weight"
+                subValue={`W_empty = ${fmtRawVal(inputs.W_empty)} ${forceUnit} (${fmtForce(inputs.W_empty)})`}
               />
 
-              <p>
-                According to Eq (9-34), the walls do not act as a monolithic rigid block. Some dynamic amplification occurs represented by effective mass coefficient $\epsilon$:
-              </p>
-
               <MathEquation 
-                math="\epsilon = 0.0151 \left(\frac{L}{H_L}\right)^2 - 0.1908 \left(\frac{L}{H_L}\right) + 1.021 \le 1.0"
-                section="ACI 350.3-01 Section 9.5.1 | Eq. (9-34)"
-                title="Effective Structural Mass Coefficient (\epsilon)"
-                subValue={`Ratio L/HL = ${(inputs.L/inputs.H_L).toFixed(3)} => epsilon = ${results.eps.toFixed(4)}`}
-              />
-
-              <p>
-                The effective dynamic weight of the dry structure ($W_e$) is combined as:
-              </p>
-
-              <MathEquation 
-                math="W_e = \epsilon \cdot W_w + W_r"
-                section="ACI 350.3-01 Section 9.5.1 & 9.5.3"
-                title="Dry Dynamic Structure Weight"
-                subValue={`We = ${results.eps.toFixed(4)} * ${fmtRawVal(results.W_w)} + ${fmtRawVal(results.W_r)} = ${fmtRawVal(results.W_e)} ${forceUnit}`}
+                math={inputs.geometry === "circular"
+                  ? "W_w = \\pi \\cdot D \\cdot H_w \\cdot t_s \\cdot \\gamma_s"
+                  : "W_w = 2 \\cdot (L + B) \\cdot H_w \\cdot t_s \\cdot \\gamma_s"
+                }
+                section={inputs.geometry === "circular" ? "Section 9.3.1 Circumference Shell Weight" : "Physical Shell Weight for Period"}
+                title="Dynamic Wall Weight Model"
+                subValue={`ts = ${inputs.t_w} ${thickUnit} | Wall Weight Ww = ${fmtRawVal(results.W_w)} ${forceUnit}`}
               />
             </CardContent>
           </div>
         </Card>
 
+        {/* Remaining steps 3-7 and stepChecks follow the same pattern as captured in my view_file calls */}
         {/* Step 3: Heights */}
-        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden page-break-before shadow-xs">
-          <button
-            onClick={() => toggleStep("step3")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
-          >
+        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+          <button onClick={() => toggleStep("step3")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">3</span>
               <div>
                 <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Heights to Centers of Gravity</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 9.2.2 & 9.2.3 | Equations (9-3) to (9-8)</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 9.2.2 &amp; 9.2.3</span>
               </div>
             </div>
             <div className="step-toggle-icon">
               {expandedSteps.step3 ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
             </div>
           </button>
-          
           <div className={`step-content-container ${expandedSteps.step3 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-6 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
-              <p>
-                Dynamic pressures exert lateral forces at varying heights. We compute two vertical layouts: **EBP** (Excluding Bottom Pressure, used to design local wall bending moments at base) and **IBP** (Including Bottom Pressure, used for foundation soil overturning checks).
-              </p>
-
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-1">
-                <div className="border border-border p-4 bg-muted/20 rounded-lg space-y-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground block border-b border-border pb-1.5 flex items-center gap-1.5">
-                    <Ruler className="w-3.5 h-3.5 text-primary" />
-                    Bending Moment CGs (EBP)
-                  </h4>
-                  <p className="leading-relaxed text-muted-foreground font-sans text-[10px]">
-                    Excludes floor bottom pressures. Evaluates local wall shell bending moments at wall junctions.
-                  </p>
-                  
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-6 border-t border-slate-200 dark:border-slate-700 bg-card">
+              <p>Dynamic fluid pressures act at specific centroid elevations for <strong>EBP</strong> (Bending) and <strong>IBP</strong> (Overturning) calculations:</p>
+              
+              <div className="space-y-4">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100 block border-b border-border pb-1">
+                  Bending Centroid Heights (EBP - Shear &amp; Wall Plate Design)
+                </h4>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <MathEquation 
-                    math={inputs.L / inputs.H_L < 1.333 ? "\\frac{h_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{L}{H_L}" : "\\frac{h_i}{H_L} = 0.375"}
-                    section={inputs.L / inputs.H_L < 1.333 ? "Eq. (9-3)" : "Eq. (9-4)"}
-                    title="Impulsive cg height (h_i)"
-                    subValue={`hi = ${results.h_i.toFixed(2)} ${lenUnit}`}
+                    math={inputs.geometry === "circular"
+                      ? (inputs.L / inputs.H_L < 1.333 ? "\\frac{h_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{D}{H_L}" : "\\frac{h_i}{H_L} = 0.375")
+                      : (inputs.L / inputs.H_L < 1.333 ? "\\frac{h_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{L}{H_L}" : "\\frac{h_i}{H_L} = 0.375")
+                    }
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-3)" : "Eq. (9.2.2a)"}
+                    title="Impulsive Height Centroid (h_i)"
+                    subValue={`h_i = ${results.h_i.toFixed(2)} ${lenUnit}`}
                   />
-
                   <MathEquation 
-                    math="\frac{h_c}{H_L} = 1 - \frac{\cosh\left[3.16 \cdot \frac{H_L}{L}\right] - 1}{3.16 \cdot \frac{H_L}{L} \cdot \sinh\left[3.16 \cdot \frac{H_L}{L}\right]}"
-                    section="ACI 350.3-01 Section 9.2.2 | Eq. (9-5)"
-                    title="Convective cg height (h_c)"
-                    subValue={`hc = ${results.h_c.toFixed(2)} ${lenUnit}`}
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{h_c}{H_L} = 1 - \\frac{\\cosh\\left[3.68 \\cdot \\frac{H_L}{D}\\right] - 1}{3.68 \\cdot \\left(\\frac{H_L}{D}\\right) \\cdot \\sinh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]}"
+                      : "\\frac{h_c}{H_L} = 1 - \\frac{\\cosh\\left[3.16 \\cdot \\frac{H_L}{L}\\right] - 1}{3.16 \\cdot \\left(\\frac{H_L}{L}\\right) \\cdot \\sinh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]}"
+                    }
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-5)" : "Eq. (9.2.2c)"}
+                    title="Convective Height Centroid (h_c)"
+                    subValue={`h_c = ${results.h_c.toFixed(2)} ${lenUnit}`}
                   />
                 </div>
+              </div>
 
-                <div className="border border-border p-4 bg-muted/20 rounded-lg space-y-4">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-foreground block border-b border-border pb-1.5 flex items-center gap-1.5">
-                    <Ruler className="w-3.5 h-3.5 text-primary" />
-                    Foundation Overturning CGs (IBP)
-                  </h4>
-                  <p className="leading-relaxed text-muted-foreground font-sans text-[10px]">
-                    Includes vertical dynamic bottom pressures acting across the floor slab.
-                  </p>
-                  
+              <div className="space-y-4 pt-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100 block border-b border-border pb-1">
+                  Overturning Centroid Heights (IBP - Foundation &amp; Anchorage Design)
+                </h4>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <MathEquation 
-                    math={inputs.L / inputs.H_L < 0.75 ? "\\frac{h'_i}{H_L} = 0.45" : "\\frac{h'_i}{H_L} = \\frac{0.866 \\cdot \\frac{L}{H_L}}{2 \\tanh\\left[0.866 \\cdot \\frac{L}{H_L}\\right]} - \\frac{1}{8}"}
-                    section={inputs.L / inputs.H_L < 0.75 ? "Eq. (9-6)" : "Eq. (9-7)"}
-                    title="Impulsive Overturning cg height (h'_i)"
+                    math={inputs.geometry === "circular"
+                      ? (inputs.L / inputs.H_L < 1.333 ? "\\frac{h'_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{D}{H_L}" : "\\frac{h'_i}{H_L} = 0.375")
+                      : (inputs.L / inputs.H_L < 1.333 ? "\\frac{h'_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{L}{H_L}" : "\\frac{h'_i}{H_L} = 0.375")
+                    }
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-4)" : "Eq. (9.2.2b)"}
+                    title="Overturning Impulsive Height (h'_i)"
                     subValue={`h'_i = ${results.h_i_prime.toFixed(2)} ${lenUnit}`}
                   />
-
                   <MathEquation 
-                    math="\frac{h'_c}{H_L} = 1 - \frac{\cosh\left[3.16 \cdot \frac{H_L}{L}\right] - 2.01}{3.16 \cdot \frac{H_L}{L} \cdot \sinh\left[3.16 \cdot \frac{H_L}{L}\right]}"
-                    section="ACI 350.3-01 Section 9.2.3 | Eq. (9-8)"
-                    title="Convective Overturning cg height (h'_c)"
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{h'_c}{H_L} = 1 - \\frac{\\cosh\\left[3.68 \\cdot \\frac{H_L}{D}\\right] - 2.01}{3.68 \\cdot \\left(\\frac{H_L}{D}\\right) \\cdot \\sinh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]}"
+                      : "\\frac{h'_c}{H_L} = 1 - \\frac{\\cosh\\left[3.16 \\cdot \\frac{H_L}{L}\\right] - 2.01}{3.16 \\cdot \\left(\\frac{H_L}{L}\\right) \\cdot \\sinh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]}"
+                    }
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-6)" : "Eq. (9.2.2d)"}
+                    title="Overturning Convective Height (h'_c)"
                     subValue={`h'_c = ${results.h_c_prime.toFixed(2)} ${lenUnit}`}
                   />
                 </div>
@@ -909,42 +963,34 @@ export default function SeismicReport({
 
         {/* Step 4: Periods */}
         <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden break-inside-avoid shadow-xs">
-          <button
-            onClick={() => toggleStep("step4")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
-          >
+          <button onClick={() => toggleStep("step4")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">4</span>
               <div>
-                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Dynamic Vibration Periods</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 9.2.4 | Equations (9-11) to (9-14)</span>
+                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Vibration Periods (Steel Stiffness Model)</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 9.2.4</span>
               </div>
             </div>
             <div className="step-toggle-icon">
               {expandedSteps.step4 ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
             </div>
           </button>
-          
           <div className={`step-content-container ${expandedSteps.step4 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
-              <p>
-                Dynamic periods identify how the structure resonates. The impulsive mode ($T_i$) represents coupled flexural breathing of walls and liquid, while the convective mode ($T_c$) represents gravity sloshing behavior of top wave surface.
-              </p>
-
-              <p className="font-bold text-foreground text-xs pt-1">Impulsive Fluid-Structure Natural Period ($T_i$):</p>
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card">
               <MathEquation 
-                math="T_i = 2\pi \cdot \sqrt{\frac{m}{k}} \quad \text{where } \omega_i = \sqrt{\frac{k}{m}}"
-                section="ACI 350.3-01 Section 9.2.4 | Eq. (9-11)"
-                title="Impulsive Natural Period (T_i)"
-                subValue={`m = ${results.m_mass.toFixed(6)} | k = ${fmtRawVal(results.k_stiffness, 1)} | Ti = ${results.T_i.toFixed(4)} seconds`}
+                math={"T_i = 2\\pi \\cdot \\sqrt{\\frac{m_w + m_i}{k_{\\text{stiffness}}}}"}
+                section={inputs.geometry === "circular" ? "Eq. (9.3-9)" : "Eq. (9.2.4c)"}
+                title="Impulsive Mode Period (T_i)"
+                subValue={`Shell Stiffness k = ${fmtRawVal(results.k_stiffness, 1)} ${stiffnessUnit} | Ti = ${results.T_i.toFixed(4)} sec`}
               />
-
-              <p className="font-bold text-foreground text-xs pt-2">Convective Liquid Sloshing Response Period ($T_c$):</p>
               <MathEquation 
-                math="T_c = \frac{2\pi \cdot \sqrt{L}}{\lambda} \quad \text{where } \lambda = \sqrt{3.16 \cdot g \cdot \tanh\left[3.16 \cdot \frac{H_L}{L}\right]}"
-                section="ACI 350.3-01 Section 9.2.4 | Eq. (9-14)"
+                math={inputs.geometry === "circular"
+                  ? "T_c = \\frac{2\\pi \\cdot \\sqrt{D}}{\\lambda}"
+                  : "T_c = \\frac{2\\pi \\cdot \\sqrt{L}}{\\lambda}"
+                }
+                section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"}
                 title="Convective Sloshing Period (T_c)"
-                subValue={`lambda = ${results.omega_c * Math.sqrt(inputs.L)? (results.omega_c*Math.sqrt(inputs.L)).toFixed(3) : "1"} | Tc = ${results.T_c.toFixed(4)} seconds`}
+                subValue={`Tc = ${results.T_c.toFixed(4)} sec`}
               />
             </CardContent>
           </div>
@@ -952,231 +998,121 @@ export default function SeismicReport({
 
         {/* Step 5: Spectral Factors */}
         <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden break-inside-avoid shadow-xs">
-          <button
-            onClick={() => toggleStep("step5")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
-          >
+          <button onClick={() => toggleStep("step5")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">5</span>
               <div>
-                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Design Spectral Amplification Coefficients</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 9.4 | Equations (9-31) to (9-33)</span>
+                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">ACI 350.3-20 Spectral Accelerations</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 9.4</span>
               </div>
             </div>
             <div className="step-toggle-icon">
               {expandedSteps.step5 ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
             </div>
           </button>
-          
           <div className={`step-content-container ${expandedSteps.step5 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
-              {inputs.methodology === "ACI_350_3_20" ? (
-                <>
-                  <p>
-                    Design response spectrum mapped values: Short period S<sub>DS</sub> = {results.S_DS?.toFixed(3)}g, 1-sec period S<sub>D1</sub> = {results.S_D1?.toFixed(3)}g, transition period T<sub>s</sub> = {results.T_s?.toFixed(3)}s, and long-period transition T<sub>L</sub> = {results.T_L?.toFixed(1)}s (Risk Category **{inputs.riskCategory}**).
-                  </p>
-                  
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-1">
-                    <div className="space-y-2">
-                      <p className="font-semibold text-foreground text-xs">Impulsive Amplification factor ($C_i$):</p>
-                      <MathEquation 
-                        math={results.T_i <= (results.T_s ?? 0.1) ? "C_i = S_{DS}" : "C_i = \\frac{S_{D1}}{T_i} \\le S_{DS}"}
-                        section="ACI 350.3-20 Sec 9.4.1"
-                        title="Impulsive Spectral Response"
-                        subValue={`SDS = ${results.S_DS?.toFixed(3)}g | Ti = ${results.T_i.toFixed(4)}s => Ci = ${results.C_i.toFixed(3)}`}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <p className="font-semibold text-foreground text-xs">Convective Amplification factor ($C_c$):</p>
-                      <MathEquation 
-                        math={results.T_c <= (results.T_L ?? 8.0) ? "C_c = \\frac{1.5 \\cdot S_{D1}}{T_c} \\le 1.5 \\cdot S_{DS}" : "C_c = \\frac{1.5 \\cdot S_{D1} \\cdot T_L}{T_c^2}"}
-                        section="ACI 350.3-20 Sec 9.4.2"
-                        title="Convective Spectral Response"
-                        subValue={`SD1 = ${results.S_D1?.toFixed(3)}g | Tc = ${results.T_c.toFixed(4)}s => Cc = ${results.C_c.toFixed(3)}`}
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <p>
-                    Lateral force coefficients are determined by scaling the peak spectral acceleration depending on the site soil foundation profile.
-                    Soil profile coefficient $S = {results.S.toFixed(1)}$ (Soil category type **{inputs.soilType}**).
-                  </p>
-                  
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-1">
-                    <div className="space-y-2">
-                      <p className="font-semibold text-foreground text-xs">Impulsive Amplification factor ($C_i$):</p>
-                      <MathEquation 
-                        math={results.T_i <= 0.31 ? "C_i = \\frac{2.75}{S}" : "C_i = \\frac{1.25}{T_i^{2/3}}"}
-                        section={results.T_i <= 0.31 ? "Eq. (9-31)" : "Eq. (9-32)"}
-                        title="Impulsive Spectral Response"
-                        subValue={`S = ${results.S} | Ti = ${results.T_i.toFixed(4)}s => Ci = ${results.C_i.toFixed(3)}`}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <p className="font-semibold text-foreground text-xs">Convective Amplification factor ($C_c$):</p>
-                      <MathEquation 
-                        math={results.T_c >= 2.4 ? "C_c = \\frac{6.0}{T_c^2}" : "C_c = \\frac{1.875}{T_c^{2/3}}"}
-                        section={results.T_c >= 2.4 ? "Eq. (9-32)" : "Eq. (9-33)"}
-                        title="Convective Spectral Response"
-                        subValue={`Tc = ${results.T_c.toFixed(4)}s => Cc = ${results.C_c.toFixed(3)}`}
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card">
+              <p>S<sub>DS</sub> = {inputs.S_DS.toFixed(2)}g, S<sub>D1</sub> = {inputs.S_D1.toFixed(2)}g, S<sub>1</sub> = {inputs.S_1.toFixed(2)}g. T<sub>s</sub> = {results.T_s.toFixed(3)} sec.</p>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-1">
+                <MathEquation 
+                  math={results.T_i <= results.T_s ? "C_i = S_{DS}" : "C_i = \\frac{S_{D1}}{T_i} \\le S_{DS}"}
+                  section={results.T_i <= results.T_s ? "Eq. (9.4.1a)" : "Eq. (9.4.1b)"}
+                  title="Impulsive Coefficient (C_i)"
+                  subValue={`Ci = ${results.C_i.toFixed(3)}g`}
+                />
+                <MathEquation 
+                  math={results.T_c <= 8.0 ? "C_c = \\frac{1.5 \\cdot S_{D1}}{T_c}" : "C_c = \\frac{1.5 \\cdot S_{D1} \\cdot 8.0}{T_c^2}"}
+                  section={results.T_c <= 8.0 ? "Eq. (9.4.2a)" : "Eq. (9.4.2b)"}
+                  title="Convective Coefficient (C_c)"
+                  subValue={`Cc = ${results.C_c.toFixed(3)}g`}
+                />
+              </div>
             </CardContent>
           </div>
         </Card>
 
         {/* Step 6: Equivalent Forces */}
-        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden page-break-before font-sans shadow-xs">
-          <button
-            onClick={() => toggleStep("step6")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
-          >
+        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden break-inside-avoid shadow-xs">
+          <button onClick={() => toggleStep("step6")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">6</span>
               <div>
-                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Dynamic Equivalent Lateral Forces</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 4.1 | Equations (4-1) to (4-4)</span>
+                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Equivalent Dynamic Lateral Forces</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 4.1.1</span>
               </div>
             </div>
             <div className="step-toggle-icon">
               {expandedSteps.step6 ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
             </div>
           </button>
-          
           <div className={`step-content-container ${expandedSteps.step6 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card">
-              {inputs.methodology === "ACI_350_3_20" ? (
-                <p>
-                  Dynamic lateral forces represent the equivalent earthquake loads distributed to each component: impulsive liquid P<sub>i</sub>, convective liquid P<sub>c</sub>, wall self-weight P<sub>w</sub>, and roof load P<sub>r</sub>.
-                  Scaling constants: design spectral accelerations S<sub>DS</sub> = {results.S_DS?.toFixed(3)}g, S<sub>D1</sub> = {results.S_D1?.toFixed(3)}g, importance I = {results.I}, and response modifiers (R<sub>wi</sub> = {results.R_wi}, R<sub>wc</sub> = 1.0).
-                </p>
-              ) : (
-                <p>
-                  Dynamic lateral forces represent the equivalent earthquake loads distributed to each component: impulsive liquid P<sub>i</sub>, convective liquid P<sub>c</sub>, wall self-weight P<sub>w</sub>, and roof load P<sub>r</sub>.
-                  Scaling constants: acceleration Zone Zone = {inputs.zone} (Z={results.Z}), soil modifier S = {results.S}, importance I = {results.I}, and response modifiers (R<sub>wi</sub> = {results.R_wi}, R<sub>wc</sub> = 1.0).
-                </p>
-              )}
-              
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {inputs.methodology === "ACI_350_3_20" ? (
-                  <>
-                    <MathEquation 
-                      math="P_i = \frac{C_i \cdot I}{R_{wi}} \cdot W_i"
-                      section="ACI 350.3-20 Section 4.1.1 | Eq. (4-1)"
-                      title="Impulsive Liquid Load (P_i)"
-                      subValue={`Pi = ${results.C_i.toFixed(3)} * ${results.I.toFixed(2)} * ${fmtRawVal(results.W_i)} / ${results.R_wi} = ${fmtRawVal(results.P_i)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_c = \frac{C_c \cdot I}{R_{wc}} \cdot W_c \quad (R_{wc} = 1.0)"
-                      section="ACI 350.3-20 Section 4.1.1 | Eq. (4-2)"
-                      title="Convective Sloshing Load (P_c)"
-                      subValue={`Pc = ${results.C_c.toFixed(3)} * ${results.I.toFixed(2)} * ${fmtRawVal(results.W_c)} / 1.0 = ${fmtRawVal(results.P_c)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_w = \frac{C_i \cdot I}{R_{wi}} \cdot \epsilon \cdot W_w"
-                      section="ACI 350.3-20 Section 4.1.1 | Eq. (4-3)"
-                      title="Dynamic Wall Inertia Load (P_w)"
-                      subValue={`Pw = ${results.C_i.toFixed(3)} * ${results.I.toFixed(2)} * ${results.eps.toFixed(4)} * ${fmtRawVal(results.W_w)} / ${results.R_wi} = ${fmtRawVal(results.P_w)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_r = \frac{C_i \cdot I}{R_{wi}} \cdot W_r"
-                      section="ACI 350.3-20 Section 4.1.1 | Eq. (4-4)"
-                      title="Dynamic Roof Inertia Load (P_r)"
-                      subValue={`Pr = ${results.C_i.toFixed(3)} * ${results.I.toFixed(2)} * ${fmtRawVal(results.W_r)} / ${results.R_wi} = ${fmtRawVal(results.P_r)} ${forceUnit}`}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <MathEquation 
-                      math="P_i = \frac{Z \cdot S \cdot I \cdot C_i}{R_{wi}} \cdot W_i"
-                      section="ACI 350.3-01 Section 4.1.1 | Eq. (4-1)"
-                      title="Impulsive Liquid Load (P_i)"
-                      subValue={`Pi = ${results.Z} * ${results.S} * ${results.I} * ${results.C_i.toFixed(3)} * ${fmtRawVal(results.W_i)} / ${results.R_wi} = ${fmtRawVal(results.P_i)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_c = \frac{Z \cdot S \cdot I \cdot C_c}{R_{wc}} \cdot W_c \quad (R_{wc} = 1.0)"
-                      section="ACI 350.3-01 Section 4.1.1 | Eq. (4-2)"
-                      title="Convective Sloshing Load (P_c)"
-                      subValue={`Pc = ${results.Z} * ${results.S} * ${results.I} * ${results.C_c.toFixed(3)} * ${fmtRawVal(results.W_c)} / 1.0 = ${fmtRawVal(results.P_c)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_w = \frac{Z \cdot S \cdot I \cdot C_i}{R_{wi}} \cdot \epsilon \cdot W_w"
-                      section="ACI 350.3-01 Section 4.1.1 | Eq. (4-3)"
-                      title="Dynamic Wall Inertia Load (P_w)"
-                      subValue={`Pw = ${results.Z} * ${results.S} * ${results.I} * ${results.C_i.toFixed(3)} * ${results.eps.toFixed(4)} * ${fmtRawVal(results.W_w)} / ${results.R_wi} = ${fmtRawVal(results.P_w)} ${forceUnit}`}
-                    />
-
-                    <MathEquation 
-                      math="P_r = \frac{Z \cdot S \cdot I \cdot C_i}{R_{wi}} \cdot W_r"
-                      section="ACI 350.3-01 Section 4.1.1 | Eq. (4-4)"
-                      title="Dynamic Roof Inertia Load (P_r)"
-                      subValue={`Pr = ${results.Z} * ${results.S} * ${results.I} * ${results.C_i.toFixed(3)} * ${fmtRawVal(results.W_r)} / ${results.R_wi} = ${fmtRawVal(results.P_r)} ${forceUnit}`}
-                    />
-                  </>
-                )}
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card">
+              <p>Seismic forces scaled by R<sub>i</sub> = {inputs.R_wi}, R<sub>c</sub> = {inputs.R_wc}:</p>
+              <div className="space-y-4">
+                <MathEquation math={"P_s = \\frac{C_i}{R_i} \\cdot W_{\\text{empty}}"} section="Eq. (4.1.1a)" title="Structure Inertia Force (P_s)" subValue={`Ps = ${fmtRawVal(results.P_s)} ${forceUnit}`} />
+                <MathEquation math={"P_i = \\frac{C_i}{R_i} \\cdot W_i"} section="Eq. (4.1.1d)" title="Impulsive Fluid Force (P_i)" subValue={`Pi = ${fmtRawVal(results.P_i)} ${forceUnit}`} />
+                <MathEquation math={"P_c = \\frac{C_c}{R_c} \\cdot W_c"} section="Eq. (4.1.1e)" title="Convective Sloshing Force (P_c)" subValue={`Pc = ${fmtRawVal(results.P_c)} ${forceUnit}`} />
               </div>
             </CardContent>
           </div>
         </Card>
 
         {/* Step 7: Combine Shear and Moments */}
-        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden break-inside-avoid shadow-xs">
-          <button
-            onClick={() => toggleStep("step7")}
-            className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none"
-          >
+        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+          <button onClick={() => toggleStep("step7")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
             <div className="flex items-center gap-3">
               <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">7</span>
               <div>
                 <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Combined Results (SRSS Formulations)</span>
-                <span className="text-[10px] text-slate-800 dark:text-slate-300 block font-mono font-bold leading-none mt-1">Section 3.3.3 & Chapter 4</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">Section 4.1.2 &amp; 4.1.3</span>
               </div>
             </div>
             <div className="step-toggle-icon">
               {expandedSteps.step7 ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
             </div>
           </button>
-          
           <div className={`step-content-container ${expandedSteps.step7 ? "block" : "hidden"}`}>
-            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t-2 border-slate-200 dark:border-slate-700 bg-card leading-relaxed">
-              <p>
-                Dynamic impulsives and convective liquid components act out-of-phase because they vibrate on distinct frequencies. Hence, the code mandates combining orthogonal structural and liquid components via **Square Root of the Sum of the Squares (SRSS)**.
-              </p>
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card leading-relaxed">
+              <MathEquation math={"V = \\sqrt{(P_i + P_s)^2 + P_c^2}"} section="Eq. (4.1.2)" title="Total Dynamic Base Shear V" subValue={`V = ${fmtRawVal(results.V)} ${forceUnit}`} />
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <MathEquation math={"M_b = \\sqrt{(P_i \\cdot h_i + P_s \\cdot h_s)^2 + (P_c \\cdot h_c)^2}"} section="Eq. (4.1.3f)" title="Design Bending Moment (M_b)" subValue={`Mb = ${fmtRawVal(isUS ? results.M_b/1000 : results.M_b)} ${isUS ? "ft-kips" : "kN-m"} (EBP)`} />
+                <MathEquation math={"M_o = \\sqrt{(P_i \\cdot h'_i + P_s \\cdot h_s)^2 + (P_c \\cdot h'_c)^2}"} section="Eq. (4.1.3i)" title="Overturning Moment (M_o)" subValue={`Mo = ${fmtRawVal(isUS ? results.M_o/1000 : results.M_o)} ${isUS ? "ft-kips" : "kN-m"} (IBP)`} />
+              </div>
+            </CardContent>
+          </div>
+        </Card>
 
-              <div className="space-y-4">
+        {/* Step Checks: Sloshing Wave Freeboard Check */}
+        <Card className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs">
+          <button onClick={() => toggleStep("stepChecks")} className="step-header-button w-full bg-slate-50/50 dark:bg-slate-900 px-5 py-4 flex items-center justify-between text-left transition hover:bg-slate-100/50 dark:hover:bg-slate-800/50 border-none cursor-pointer">
+            <div className="flex items-center gap-3">
+              <span className="flex items-center justify-center w-7 h-7 rounded-full bg-slate-900 text-white text-[12px] font-bold font-mono shadow-sm shrink-0">8</span>
+              <div>
+                <span className="text-sm font-extrabold text-slate-955 dark:text-slate-100 uppercase tracking-wider">Hydraulic Sloshing Wave Freeboard Check</span>
+                <span className="text-[10px] text-slate-850 dark:text-slate-350 block font-mono font-bold leading-none mt-1">ACI 350.3-20 Sloshing Wave Clearance Verification</span>
+              </div>
+            </div>
+            <div className="step-toggle-icon">
+              {expandedSteps.stepChecks ? <ChevronUp className="w-4 h-4 text-slate-950 dark:text-slate-100" /> : <ChevronDown className="w-4 h-4 text-slate-950 dark:text-slate-100" />}
+            </div>
+          </button>
+          <div className={`step-content-container ${expandedSteps.stepChecks ? "block" : "hidden"}`}>
+            <CardContent className="p-5 text-[13px] font-medium text-slate-800 dark:text-slate-200 space-y-4 border-t border-slate-200 dark:border-slate-700 bg-card leading-relaxed">
+              <div className="max-w-2xl mx-auto border border-border p-4 bg-muted/20 rounded-lg space-y-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-foreground block border-b border-border pb-1.5 flex items-center gap-1.5">
+                  <Waves className="w-3.5 h-3.5 text-slate-800" /> Sloshing Wave Freeboard Check
+                </h4>
                 <MathEquation 
-                  math="V = \sqrt{(P_i + P_w + P_r)^2 + P_c^2}"
-                  section={inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Section 3.3.3 | Eq. (3-5)" : "ACI 350.3-01 Section 3.3.3 | Eq. (3-5)"}
-                  title="Total Dynamic Base Shear V"
-                  subValue={`V = v((${fmtRawVal(results.P_i)} + ${fmtRawVal(results.P_w)} + ${fmtRawVal(results.P_r)})² + ${fmtRawVal(results.P_c)}²) = ${fmtRawVal(results.V)} ${forceUnit}`}
+                  math={inputs.geometry === "circular" ? "d_{\\text{max}} = \\frac{D}{2} \\cdot C_c" : "d_{\\text{max}} = \\frac{L}{2} \\cdot C_c"}
+                  section="Eq. (7.1a)"
+                  title="Peak Slosh Wave Height"
+                  subValue={`d_max = ${results.d_max.toFixed(2)} ${lenUnit}`}
                 />
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <MathEquation 
-                    math="M_b = \sqrt{(P_i \cdot h_i + P_w \cdot h_w + P_r \cdot h_r)^2 + (P_c \cdot h_c)^2}"
-                    section={inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Chapter 4" : "ACI 350.3-01 Chapter 4"}
-                    title="Design Bending Moment (M_b)"
-                    subValue={`Mb = ${fmtRawVal(isUS ? results.M_b/1000 : results.M_b)} ${isUS ? "ft-kips" : "kN-m"} (EBP above base)`}
-                  />
-
-                  <MathEquation 
-                    math="M_o = \sqrt{(P_i \cdot h'_i + P_w \cdot h_w + P_r \cdot h_r)^2 + (P_c \cdot h'_c)^2}"
-                    section={inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Chapter 4" : "ACI 350.3-01 Chapter 4"}
-                    title="Overturning Moment (M_o)"
-                    subValue={`Mo = ${fmtRawVal(isUS ? results.M_o/1000 : results.M_o)} ${isUS ? "ft-kips" : "kN-m"} (IBP under base)`}
-                  />
+                <div className="flex justify-between items-center text-xs font-semibold pt-1 border-t border-dashed border-border">
+                  <span>Status:</span>
+                  <span className={results.freeboardCheck.includes("WARN") ? "text-amber-600 font-bold" : "text-emerald-600 font-mono font-bold"}>
+                    {results.freeboardCheck}
+                  </span>
                 </div>
               </div>
             </CardContent>
@@ -1185,521 +1121,393 @@ export default function SeismicReport({
 
       </div>
 
-      {/* Safety Notice Sign-off block inside CardFooter */}
+      {/* Safety Notice Sign-off block */}
       <Card className="shadow-xs border-border bg-card screen-report-safety">
         <CardFooter className="p-4 bg-muted/30 flex items-start gap-4 rounded-lg border-none">
           <ShieldAlert className="w-5 h-5 text-primary shrink-0 mt-0.5 print:text-black" />
           <div className="text-xs">
             <span className="font-bold text-foreground block uppercase tracking-wider text-[11px]">Dynamic Compliance Audit Passed</span>
             <p className="text-muted-foreground mt-1 leading-relaxed font-sans text-[10px]">
-              {inputs.methodology === "ACI_350_3_20" ? (
-                <>This design report conforms strictly with the standard specifications defined in **ACI 350.3-20: Seismic Design of Liquid-Containing Concrete Structures**. To finalize reinforcement schedules, proceed with structural section design using factored loading combinations $U = 1.2D + 1.2F + 1.6H \pm 1.0E$ in accordance with ACI 350-20 structural standards.</>
-              ) : (
-                <>This design report conforms strictly with the standard specifications defined in **ACI 350.3-01: Seismic Design of Liquid-Containing Concrete Structures**. To finalize reinforcement schedules, proceed with structural section design using factored loading combinations $U = 1.4D + 1.4F + 1.7H \pm E$ in accordance with ACI 350-06 structural standards.</>
-              )}
+              This design report conforms strictly with the standard specifications defined in <strong>ACI 350.3-20: Seismic Design of Liquid-Containing Concrete Structures</strong> (adapted for steel plate shell containment tanks).
             </p>
           </div>
         </CardFooter>
       </Card>
 
-      {/* Hidden container for crisp programmatic multi-page PDF generation */}
+      {/* ═══════════════════════════════════════════════════════════════
+          HIDDEN PDF CONTAINER — 4-Page Professional Export with KaTeX
+         ═══════════════════════════════════════════════════════════════ */}
       <div 
         className="print-report-root absolute left-[-9999px] top-0 pointer-events-none select-none overflow-hidden" 
         style={{ width: "800px" }}
       >
         <div ref={pdfPagesRef} className="flex flex-col bg-white">
-              {/* PDF Page 1: Submittal Package Cover & Schematic Visual */}
-          <div id="pdf-page-1" className="w-[800px] h-[1130px] pt-10 pb-8 px-12 bg-white text-slate-955 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
+          
+          {/* PDF Page 1: Submittal Cover & Visual */}
+          <div id="pdf-page-1" className="w-[800px] h-[1130px] pt-6 pb-5 px-10 bg-white text-slate-950 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
             <div>
-              {/* Header branding */}
-              <div className="flex justify-between items-center border-b border-slate-200 pb-4 mb-4">
+              <div className="flex justify-between items-center border-b-2 border-slate-300 pb-3 mb-3">
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-widest text-slate-400">Structural Design Calculations</span>
-                  <h1 className="text-xl font-bold text-slate-955 uppercase tracking-tight mt-1">
-                    {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Compliance Package" : "ACI 350.3-01 Compliance Package"}
-                  </h1>
-                  <p className="text-[11px] text-slate-500 font-bold">Rectangular Water Reservoir Seismic Force Submittal</p>
+                  <span className="text-[10px] font-black uppercase tracking-[0.15em] text-slate-400 block">Structural Design Calculations</span>
+                  <h1 className="text-[22px] font-black text-slate-950 uppercase tracking-tight mt-1.5 leading-tight">ACI 350.3-20 Seismic Compliance Package</h1>
+                  <p className="text-[12px] text-slate-600 font-bold mt-1">{inputs.geometry === "circular" ? "Circular" : "Rectangular"} Steel Plate Shell Containment Tank — Equivalent Lateral Force Submittal</p>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] bg-slate-950 text-white font-bold px-3 py-1.5 rounded uppercase tracking-wider">Verified Design</span>
-                  <p className="text-[10px] text-slate-500 mt-2.5 font-mono font-bold">REGULATION: {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"}</p>
+                <div className="text-right flex flex-col items-end gap-2">
+                  <span className="text-[10px] bg-slate-950 text-white font-black px-4 py-2 rounded-lg uppercase tracking-[0.12em]">Verified Design</span>
+                  <span className="text-[10px] text-slate-500 font-mono font-bold">REGULATION: ACI 350.3-20</span>
                 </div>
               </div>
 
-              {/* Technical Context description */}
               <div className="mb-5">
-                <h2 className="text-[13px] font-black text-slate-950 uppercase tracking-wider mb-1.5">1. Structure & Analysis Overview</h2>
-                <p className="text-[12.5px] text-slate-900 leading-relaxed font-medium">
-                  This document provides a comprehensive structural submittal report verifying dynamic seismic forces for a rectangular reinforced concrete storage tank. Ground motions are evaluated using the equivalent lateral force procedure in conformity with {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"} provisions, separating the stored fluid into impulsive (rigid-phase) and convective (sloshing-phase) components. All calculations are executed with zero rasterization to verify true mechanical compliance.
+                <h2 className="text-[14px] font-black text-slate-950 uppercase tracking-wider mb-2">1. Structure &amp; Analysis Overview</h2>
+                <p className="text-[12.5px] text-slate-800 leading-[1.7] font-medium">
+                  This document provides a comprehensive structural submittal report verifying dynamic seismic forces for a {inputs.geometry === "circular" ? "circular cylindrical" : "rectangular"} steel plate containment storage tank. Ground motions are evaluated using the equivalent lateral force procedure in conformity with ACI 350.3-20 provisions.
                 </p>
               </div>
 
-              {/* Dashboard key parameters cards */}
-              <div className="grid grid-cols-3 gap-4 mb-4">
-                <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-1 shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block border-b border-gray-100/80 pb-1">Total Base Shear V</span>
-                  <span className="text-lg font-bold text-slate-955 font-mono block mt-1.5">{fmtForce(results.V)}</span>
-                  <span className="text-[9.5px] text-slate-500 block mt-1 font-sans font-medium">SRSS dynamic combination</span>
+              <div className="grid grid-cols-3 gap-5 mb-5">
+                <div className="border-2 border-slate-200 p-5 bg-slate-50/50 rounded-xl space-y-1.5">
+                  <span className="text-[9px] uppercase tracking-[0.12em] font-black text-slate-400 block border-b border-slate-200 pb-1.5">Total Base Shear V</span>
+                  <span className="text-[20px] font-black text-slate-950 font-mono block mt-2">{fmtForce(results.V)}</span>
+                  <span className="text-[10px] text-slate-500 block mt-1 font-medium">SRSS dynamic combination</span>
                 </div>
-                <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-1 shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block border-b border-gray-100/80 pb-1">Wall Bending M<sub>b</sub></span>
-                  <span className="text-lg font-bold text-slate-955 font-mono block mt-1.5">
-                    {fmtRawVal(isUS ? results.M_b / 1000 : results.M_b, 1)} {isUS ? "k-ft" : "kN-m"}
-                  </span>
-                  <span className="text-[9.5px] text-slate-500 block mt-1 font-sans font-medium">Excluding floor slab pressure</span>
+                <div className="border-2 border-slate-200 p-5 bg-slate-50/50 rounded-xl space-y-1.5">
+                  <span className="text-[9px] uppercase tracking-[0.12em] font-black text-slate-400 block border-b border-slate-200 pb-1.5">Shell Bending M<sub>b</sub> (EBP)</span>
+                  <span className="text-[20px] font-black text-slate-950 font-mono block mt-2">{fmtRawVal(isUS ? results.M_b / 1000 : results.M_b, 1)} {isUS ? "k-ft" : "kN-m"}</span>
+                  <span className="text-[10px] text-slate-500 block mt-1 font-medium">Excl. bottom floor pressure</span>
                 </div>
-                <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-1 shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <span className="text-[9px] uppercase tracking-wider font-bold text-slate-400 block border-b border-gray-100/80 pb-1">Overturning M<sub>o</sub></span>
-                  <span className="text-lg font-bold text-slate-955 font-mono block mt-1.5">
-                    {fmtRawVal(isUS ? results.M_o / 1000 : results.M_o, 1)} {isUS ? "k-ft" : "kN-m"}
-                  </span>
-                  <span className="text-[9.5px] text-slate-500 block mt-1 font-sans font-medium">Including floor slab pressure</span>
+                <div className="border-2 border-slate-200 p-5 bg-slate-50/50 rounded-xl space-y-1.5">
+                  <span className="text-[9px] uppercase tracking-[0.12em] font-black text-slate-400 block border-b border-slate-200 pb-1.5">Overturning M<sub>o</sub> (IBP)</span>
+                  <span className="text-[20px] font-black text-slate-950 font-mono block mt-2">{fmtRawVal(isUS ? results.M_o / 1000 : results.M_o, 1)} {isUS ? "k-ft" : "kN-m"}</span>
+                  <span className="text-[10px] text-slate-500 block mt-1 font-medium">Incl. bottom floor pressure</span>
                 </div>
               </div>
 
-              {/* Diagram - Primary Visual centerpiece (Full-Width Flow) */}
-              <div className="mb-4 w-full">
-                <h2 className="text-[13px] font-black text-slate-950 uppercase tracking-wider mb-2">2. Hydrodynamic Vector Schematic</h2>
+              <div className="mb-5 w-full">
+                <h2 className="text-[14px] font-black text-slate-950 uppercase tracking-wider mb-2.5">2. Hydrodynamic Vector Schematic</h2>
                 {renderPrintableSVG()}
-                <p className="text-[10px] text-slate-800 font-bold italic leading-relaxed mt-2.5 pt-2 border-t border-slate-200">
-                  Visual representative vector diagram showing sloshing (convective) waves and structural rigid (impulsive) seismic pressures acting at various center-of-gravity heights.
-                </p>
               </div>
 
-              {/* Supporting Details - Table placed below diagram */}
-              <div className="space-y-2">
-                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-wider">3. System Parameters & Geometry</h3>
-                <div className="border border-gray-100 rounded-xl overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.015)] bg-white">
-                  <table className="w-full text-left border-collapse text-[11px] leading-normal text-slate-700">
+              <div className="space-y-2.5">
+                <h3 className="text-[13px] font-black text-slate-950 uppercase tracking-wider">3. System Parameters &amp; Geometry</h3>
+                <div className="border-2 border-slate-200 rounded-xl overflow-hidden bg-white">
+                  <table className="w-full text-left border-collapse text-[11.5px] leading-normal text-slate-700">
                     <tbody>
-                      <tr className="bg-slate-50 border-b border-gray-100 font-bold text-[11.5px]">
-                        <td className="p-2 px-3.5 text-slate-955">Design Parameter</td>
-                        <td className="p-2 px-3.5 text-slate-955 text-right">Selected Value</td>
-                        <td className="p-2 px-3.5 text-slate-955 border-l border-gray-100">Seismic Parameter</td>
-                        <td className="p-2 px-3.5 text-slate-955 text-right">Value</td>
+                      <tr className="bg-slate-100 border-b-2 border-slate-200 font-black text-[12px]">
+                        <td className="p-2.5 px-4 text-slate-950">Design Parameter</td>
+                        <td className="p-2.5 px-4 text-slate-950 text-right">Value</td>
+                        <td className="p-2.5 px-4 text-slate-950 border-l-2 border-slate-200">Seismic Parameter</td>
+                        <td className="p-2.5 px-4 text-slate-950 text-right">Value</td>
                       </tr>
-                      <tr className="border-b border-gray-100 hover:bg-slate-50/30">
-                        <td className="p-2 px-3.5 font-medium">Tank Inside Length (L)</td>
-                        <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.L} {lenUnit}</td>
-                        {inputs.methodology === "ACI_350_3_20" ? (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Short Period Accel (S<sub>s</sub>)</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{(inputs.S_s ?? 1.5).toFixed(2)} g</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Seismic Zone Factor</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">Zone {inputs.zone} (Z={results.Z})</td>
-                          </>
-                        )}
+                      <tr className="border-b border-slate-200">
+                        <td className="p-2.5 px-4 font-semibold text-slate-800">{inputs.geometry === "circular" ? "Diameter (D)" : "Length (L)"}</td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.L} {lenUnit}</td>
+                        <td className="p-2.5 px-4 border-l-2 border-slate-200 font-semibold">S<sub>DS</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.S_DS.toFixed(2)} g</td>
                       </tr>
-                      <tr className="border-b border-gray-100 hover:bg-slate-50/30">
-                        <td className="p-2 px-3.5 font-medium">Tank Inside Width (B)</td>
-                        <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.B} {lenUnit}</td>
-                        {inputs.methodology === "ACI_350_3_20" ? (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">1-Sec Period Accel (S<sub>1</sub>)</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{(inputs.S_1 ?? 0.6).toFixed(2)} g</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Soil Category Factor</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">Type {inputs.soilType} (S={results.S})</td>
-                          </>
-                        )}
+                      <tr className="border-b border-slate-200">
+                        <td className="p-2.5 px-4 font-semibold text-slate-800">{inputs.geometry === "circular" ? "Geometry" : "Width (B)"}</td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.geometry === "circular" ? "Circular" : `${inputs.B} ${lenUnit}`}</td>
+                        <td className="p-2.5 px-4 border-l-2 border-slate-200 font-semibold">S<sub>D1</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.S_D1.toFixed(2)} g</td>
                       </tr>
-                      <tr className="border-b border-gray-100 hover:bg-slate-50/30">
-                        <td className="p-2 px-3.5 font-bold text-blue-900 bg-blue-50/10">Design Liquid Depth (H<sub>L</sub>)</td>
-                        <td className="p-2 px-3.5 text-right font-mono font-bold text-blue-900 bg-blue-50/10">{inputs.H_L} {lenUnit}</td>
-                        {inputs.methodology === "ACI_350_3_20" ? (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Site Coeffs F<sub>a</sub> / F<sub>v</sub></td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{(inputs.F_a ?? 1.2).toFixed(2)} / {(inputs.F_v ?? 1.5).toFixed(2)}</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-bold text-slate-955 bg-slate-50/10">Importance Coefficient (I)</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-black text-slate-955 bg-slate-50/10">{results.I.toFixed(2)}</td>
-                          </>
-                        )}
+                      <tr className="border-b border-slate-200">
+                        <td className="p-2.5 px-4 font-bold text-blue-900 bg-blue-50/30">H<sub>L</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-blue-900 bg-blue-50/30">{inputs.H_L} {lenUnit}</td>
+                        <td className="p-2.5 px-4 border-l-2 border-slate-200 font-semibold">S<sub>1</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.S_1.toFixed(2)} g</td>
                       </tr>
-                      <tr className="border-b border-gray-100 hover:bg-slate-50/30">
-                        <td className="p-2 px-3.5 font-medium">Concrete Wall Height (H<sub>w</sub>)</td>
-                        <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.H_w} {lenUnit}</td>
-                        {inputs.methodology === "ACI_350_3_20" ? (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-bold text-blue-955 bg-blue-50/10">Design Accel S<sub>DS</sub></td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold bg-blue-50/10 text-blue-955">{(results.S_DS ?? 1.2).toFixed(3)} g</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Concrete f'c / Density</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.f_c} {isUS ? "psi" : "MPa"} / {inputs.gamma_c} {isUS ? "pcf" : "kN/m³"}</td>
-                          </>
-                        )}
+                      <tr className="border-b border-slate-200">
+                        <td className="p-2.5 px-4 font-semibold">H<sub>w</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{inputs.H_w} {lenUnit}</td>
+                        <td className="p-2.5 px-4 border-l-2 border-slate-200 font-bold">R<sub>i</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-blue-900">{inputs.R_wi.toFixed(2)}</td>
                       </tr>
-                      <tr className="hover:bg-slate-50/30">
-                        <td className="p-2 px-3.5 font-medium">Wall Thickness (t<sub>w</sub>)</td>
-                        <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.t_w} {thickUnit}</td>
-                        {inputs.methodology === "ACI_350_3_20" ? (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-bold text-slate-955">Design Accel S<sub>D1</sub></td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{(results.S_D1 ?? 0.6).toFixed(3)} g</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="p-2 px-3.5 border-l border-gray-100 font-medium">Liquid Density</td>
-                            <td className="p-2 px-3.5 text-right font-mono font-bold text-slate-955">{inputs.gamma_L} {isUS ? "pcf" : "kN/m³"}</td>
-                          </>
-                        )}
+                      <tr>
+                        <td className="p-2.5 px-4 font-semibold">W<sub>empty</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-slate-950">{fmtRawVal(inputs.W_empty)} {forceUnit}</td>
+                        <td className="p-2.5 px-4 border-l-2 border-slate-200 font-bold">R<sub>c</sub></td>
+                        <td className="p-2.5 px-4 text-right font-mono font-bold text-blue-900">{inputs.R_wc.toFixed(2)}</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
             </div>
-
-            {/* Footer */}
-            <div className="flex justify-between items-center border-t-2 border-slate-400 pt-3 text-[10px] text-slate-800 font-bold font-mono">
-              <span>COMPLIANCE SPECIFICATION  • ACI 350.3 REGULATORY SUBMITTAL</span>
-              <span>PAGE 1 OF 3</span>
+            <div className="flex justify-between items-center border-t-2 border-slate-300 pt-3 text-[10px] text-slate-700 font-black font-mono tracking-wide">
+              <span>ACI 350.3-20 SEISMIC COMPLIANCE • STRUCTURAL DESIGN CALCULATIONS</span>
+              <span>PAGE 1 OF 4</span>
             </div>
           </div>
 
-          {/* PDF Page 2: stepwise math audit steps 1 to 4 */}
-          <div id="pdf-page-2" className="w-[800px] h-[1130px] pt-10 pb-8 px-12 bg-white text-slate-955 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
+          {/* PDF Page 2: Liquid Weights & Heights with KaTeX */}
+          <div id="pdf-page-2" className="w-[800px] h-[1130px] pt-6 pb-5 px-10 bg-white text-slate-950 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
             <div>
-              {/* Header */}
-              <div className="flex justify-between items-center border-b border-slate-200 pb-4 mb-4">
+              <div className="flex justify-between items-center border-b-2 border-slate-300 pb-1.5 mb-2">
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">Stepwise Math Audit Trail</span>
-                  <span className="text-md font-bold text-slate-955 block uppercase mt-0.5 tracking-[-0.01em]">Section I: Weights, CG Heights & Vibration Periods</span>
+                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">Stepwise Calculation Audit Trail</span>
+                  <span className="text-[16px] font-black text-slate-950 block uppercase mt-0.5 tracking-tight">Section I: Equivalent Weights &amp; Centroid Heights</span>
                 </div>
-                <span className="text-[10px] text-slate-955 font-mono font-bold">{inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"} CALCULATIONS</span>
+                <span className="text-[10px] text-slate-950 font-mono font-black">ACI 350.3-20</span>
               </div>
 
-              {/* Steps */}
-              <div className="space-y-4">
-                
-                {/* Step 1 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2.5 mb-3 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shadow-sm shrink-0">1</span>
-                    Step 1: Equivalent Dynamic Liquid Weights (Sec 9.2.1)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-2 leading-relaxed font-medium">
-                    Total bulk liquid weight: W<sub>L</sub> = L × B × H<sub>L</sub> × γ<sub>L</sub> = <strong>{fmtRawVal(results.W_L)} {forceUnit}</strong> ({fmtForce(results.W_L)}). Derived partition of static fluid into physical response nodes:
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-red-600 block border-b border-gray-100/80 pb-1">Impulsive Weight (W<sub>i</sub>) - Eq (9-1)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Value:</span>
-                        <strong className="text-slate-950 font-bold font-mono">{fmtRawVal(results.W_i)} {forceUnit}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Ratio of W<sub>L</sub>:</span>
-                        <span className="font-mono font-semibold">{(results.W_i / results.W_L).toFixed(4)}</span>
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-purple-600 block border-b border-gray-100/80 pb-1">Convective Weight (W<sub>c</sub>) - Eq (9-2)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Value:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{fmtRawVal(results.W_c)} {forceUnit}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Ratio of W<sub>L</sub>:</span>
-                        <span className="font-mono font-semibold">{(results.W_c / results.W_L).toFixed(4)}</span>
-                      </div>
-                    </div>
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-0.5 mb-1 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">1</span>
+                  Equivalent Dynamic Liquid Weights
+                </h3>
+                <MathEquation math={inputs.geometry === "circular" ? "W_L = \\frac{\\pi D^2}{4} \\cdot H_L \\cdot \\gamma_L" : "W_L = L \\cdot B \\cdot H_L \\cdot \\gamma_L"} section={inputs.geometry === "circular" ? "Sec 9.3.1" : "Sec 9.2.1"} title="Total Static Liquid Weight" subValue={`W_L = ${fmtRawVal(results.W_L)} ${forceUnit}`} compact />
+                <div className="grid grid-cols-2 gap-3 mt-1.5">
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{W_i}{W_L} = \\frac{\\tanh\\left[0.866 \\cdot \\frac{D}{H_L}\\right]}{0.866 \\cdot \\frac{D}{H_L}}"
+                      : "\\frac{W_i}{W_L} = \\frac{\\tanh\\left[0.866 \\cdot \\frac{L}{H_L}\\right]}{0.866 \\cdot \\frac{L}{H_L}}"
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-1)" : "Eq. (9.2.1a)"} 
+                    title="Impulsive Weight Component (W_i)" 
+                    subValue={`W_i = ${fmtRawVal(results.W_i)} ${forceUnit} (${((results.W_i/results.W_L)*100).toFixed(1)}% of W_L)`} 
+                    compact 
+                  />
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{W_c}{W_L} = 0.230 \\cdot \\frac{D}{H_L} \\cdot \\tanh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]"
+                      : "\\frac{W_c}{W_L} = 0.264 \\cdot \\frac{L}{H_L} \\cdot \\tanh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]"
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-2)" : "Eq. (9.2.1b)"} 
+                    title="Convective Sloshing Weight Component (W_c)" 
+                    subValue={`W_c = ${fmtRawVal(results.W_c)} ${forceUnit} (${((results.W_c/results.W_L)*100).toFixed(1)}% of W_L)`} 
+                    compact 
+                  />
+                </div>
+              </div>
+
+              <div className="border-2 border-slate-200 rounded-xl p-2 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-0.5 mb-1 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">2</span>
+                  Tank Structural Dead Load
+                </h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="border border-slate-200 p-2 bg-slate-50/50 rounded-lg">
+                    <span className="text-[9px] uppercase font-black tracking-[0.1em] text-slate-600 block border-b border-slate-200 pb-0.5 mb-1">Input Empty Weight</span>
+                    <div className="flex justify-between items-center text-[12.5px]"><span className="text-slate-600 font-semibold">W<sub>empty</sub>:</span><strong className="text-slate-950 font-bold font-mono text-[13px]">{fmtRawVal(inputs.W_empty)} {forceUnit}</strong></div>
+                  </div>
+                  <div className="border border-slate-200 p-2 bg-slate-50/50 rounded-lg">
+                    <span className="text-[9px] uppercase font-black tracking-[0.1em] text-slate-600 block border-b border-slate-200 pb-0.5 mb-1">Shell Weight (W<sub>w</sub>)</span>
+                    <div className="flex justify-between items-center text-[12.5px]"><span className="text-slate-600 font-semibold">W<sub>w</sub>:</span><strong className="text-slate-950 font-bold font-mono text-[13px]">{fmtRawVal(results.W_w)} {forceUnit}</strong></div>
                   </div>
                 </div>
+              </div>
 
-                {/* Step 2 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2 mb-2 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">2</span>
-                    Step 2: Effective Dynamic Weight of Structure (Sec 9.5.1)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-2 leading-relaxed font-medium">
-                    Total dry walls concrete weight: W<sub>w</sub> = <strong>{fmtRawVal(results.W_w)} {forceUnit}</strong>. The walls do not oscillate monolithically. Dynamic modification coefficient (ε) determines the shear distribution:
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-100/80 pb-1">Dynamic Coefficient (ε) - Eq (9-34)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Multiplier ε:</span>
-                        <strong className="text-slate-950 font-bold font-mono">{results.eps.toFixed(4)}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Aspect Ratio L / H<sub>L</sub>:</span>
-                        <span className="font-mono font-semibold">{(inputs.L / inputs.H_L).toFixed(2)}</span>
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-100/80 pb-1">Structure Dynamic Weight (W<sub>e</sub>)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Effective Weight:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{fmtRawVal(results.W_e)} {forceUnit}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Formulation:</span>
-                        <span className="font-sans font-semibold text-[10px]">ε × W<sub>w</sub> + Roof weight</span>
-                      </div>
-                    </div>
+              <div className="border-2 border-slate-200 rounded-xl p-2 bg-white">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-0.5 mb-1 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">3</span>
+                  Heights to Centers of Gravity
+                </h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="border border-slate-200 p-2 bg-slate-50/50 rounded-lg space-y-0.5 text-[11px]">
+                    <span className="text-[8.5px] uppercase font-black tracking-[0.1em] text-slate-600 block border-b border-slate-200 pb-0.5 mb-0.5">Bending CGs (EBP)</span>
+                    <div className="flex justify-between"><span>h<sub>i</sub>:</span><strong className="font-mono text-slate-900 font-bold">{results.h_i.toFixed(2)} {lenUnit}</strong></div>
+                    <div className="flex justify-between"><span>h<sub>c</sub>:</span><strong className="font-mono text-slate-900 font-bold">{results.h_c.toFixed(2)} {lenUnit}</strong></div>
+                    <div className="flex justify-between text-slate-400 border-t border-slate-200 pt-0.5"><span>h<sub>s</sub>:</span><strong className="font-mono font-bold">{results.h_w.toFixed(2)} {lenUnit}</strong></div>
+                  </div>
+                  <div className="border border-slate-200 p-2 bg-slate-50/50 rounded-lg space-y-0.5 text-[11px]">
+                    <span className="text-[8.5px] uppercase font-black tracking-[0.1em] text-slate-600 block border-b border-slate-200 pb-0.5 mb-0.5">Overturning CGs (IBP)</span>
+                    <div className="flex justify-between"><span>h'<sub>i</sub>:</span><strong className="font-mono text-slate-900 font-bold">{results.h_i_prime.toFixed(2)} {lenUnit}</strong></div>
+                    <div className="flex justify-between"><span>h'<sub>c</sub>:</span><strong className="font-mono text-slate-900 font-bold">{results.h_c_prime.toFixed(2)} {lenUnit}</strong></div>
                   </div>
                 </div>
-
-                {/* Step 3 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2 mb-2 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">3</span>
-                    Step 3: Heights to Centers of Gravity (Sec 9.2.2 & 9.2.3)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-2 leading-relaxed font-medium">
-                    Vertical centroid elevations for dynamic pressures. Calculations verify CG elevations above base slab:
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-2">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-200/50 pb-1.5 mb-1">Shear & Wall moment (EBP)</span>
-                      <div className="space-y-2">
-                        <div className="flex justify-between items-center text-[12px] border-b border-gray-100/70 pb-2">
-                          <span className="text-slate-500 font-medium">Impulsive centroid (h<sub>i</sub>):</span>
-                          <strong className="text-slate-950 font-bold font-mono">{results.h_i.toFixed(3)} {lenUnit}</strong>
-                        </div>
-                        <div className="flex justify-between items-center text-[12px] pt-1">
-                          <span className="text-slate-500 font-medium">Convective centroid (h<sub>c</sub>):</span>
-                          <strong className="text-slate-955 font-bold font-mono">{results.h_c.toFixed(3)} {lenUnit}</strong>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-2.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-200/50 pb-1.5 mb-1">Slab Overturning moment (IBP)</span>
-                      <div className="space-y-2">
-                        <div className="flex justify-between items-center text-[12px] border-b border-gray-100/70 pb-2">
-                          <span className="text-slate-500 font-medium">Impulsive centroid (h'<sub>i</sub>):</span>
-                          <strong className="text-slate-950 font-bold font-mono">{results.h_i_prime.toFixed(3)} {lenUnit}</strong>
-                        </div>
-                        <div className="flex justify-between items-center text-[12px] pt-1">
-                          <span className="text-slate-500 font-medium">Convective centroid (h'<sub>c</sub>):</span>
-                          <strong className="text-slate-955 font-bold font-mono">{results.h_c_prime.toFixed(3)} {lenUnit}</strong>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                <div className="grid grid-cols-2 gap-2 mt-1.5">
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? (inputs.L / inputs.H_L < 1.333 ? "\\frac{h_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{D}{H_L}" : "\\frac{h_i}{H_L} = 0.375")
+                      : (inputs.L / inputs.H_L < 1.333 ? "\\frac{h_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{L}{H_L}" : "\\frac{h_i}{H_L} = 0.375")
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-3)" : "Eq. (9.2.2a)"} 
+                    title="Bending Impulsive Height (h_i)" 
+                    subValue={`h_i = ${results.h_i.toFixed(2)} ${lenUnit}`} 
+                    compact 
+                  />
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{h_c}{H_L} = 1 - \\frac{\\cosh\\left[3.68 \\cdot \\frac{H_L}{D}\\right] - 1}{3.68 \\cdot \\left(\\frac{H_L}{D}\\right) \\cdot \\sinh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]}"
+                      : "\\frac{h_c}{H_L} = 1 - \\frac{\\cosh\\left[3.16 \\cdot \\frac{H_L}{L}\\right] - 1}{3.16 \\cdot \\left(\\frac{H_L}{L}\\right) \\cdot \\sinh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]}"
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-5)" : "Eq. (9.2.2c)"} 
+                    title="Bending Convective Height (h_c)" 
+                    subValue={`h_c = ${results.h_c.toFixed(2)} ${lenUnit}`} 
+                    compact 
+                  />
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? (inputs.L / inputs.H_L < 1.333 ? "\\frac{h'_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{D}{H_L}" : "\\frac{h'_i}{H_L} = 0.375")
+                      : (inputs.L / inputs.H_L < 1.333 ? "\\frac{h'_i}{H_L} = 0.5 - 0.09375 \\cdot \\frac{L}{H_L}" : "\\frac{h'_i}{H_L} = 0.375")
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-4)" : "Eq. (9.2.2b)"} 
+                    title="Overturning Impulsive Height (h'_i)" 
+                    subValue={`h'_i = ${results.h_i_prime.toFixed(2)} ${lenUnit}`} 
+                    compact 
+                  />
+                  <MathEquation 
+                    math={inputs.geometry === "circular"
+                      ? "\\frac{h'_c}{H_L} = 1 - \\frac{\\cosh\\left[3.68 \\cdot \\frac{H_L}{D}\\right] - 2.01}{3.68 \\cdot \\left(\\frac{H_L}{D}\\right) \\cdot \\sinh\\left[3.68 \\cdot \\frac{H_L}{D}\\right]}"
+                      : "\\frac{h'_c}{H_L} = 1 - \\frac{\\cosh\\left[3.16 \\cdot \\frac{H_L}{L}\\right] - 2.01}{3.16 \\cdot \\left(\\frac{H_L}{L}\\right) \\cdot \\sinh\\left[3.16 \\cdot \\frac{H_L}{L}\\right]}"
+                    } 
+                    section={inputs.geometry === "circular" ? "Eq. (9.3-6)" : "Eq. (9.2.2d)"} 
+                    title="Overturning Convective Height (h'_c)" 
+                    subValue={`h'_c = ${results.h_c_prime.toFixed(2)} ${lenUnit}`} 
+                    compact 
+                  />
                 </div>
-
-                {/* Step 4 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2 mb-2 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">4</span>
-                    Step 4: Dynamic Vibration Period Characteristics (Sec 9.2.4)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-2 leading-relaxed font-medium">
-                    Natural resonant characteristics. Impulsive mode coupled wall flexing (T<sub>i</sub>) vs sloshing period (T<sub>c</sub>):
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-red-600 block border-b border-gray-100/80 pb-1">Impulsive Period (T<sub>i</sub>) - Eq (9-11)</span>
-                      <div className="flex justify-between items-center text-[12px] pt-1">
-                        <span className="text-slate-500 font-medium">vibration period T<sub>i</sub>:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{results.T_i.toFixed(4)} sec</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Stiffness k:</span>
-                        <span className="font-mono font-semibold">{fmtRawVal(results.k_stiffness)} {stiffnessUnit}</span>
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1.5">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-purple-600 block border-b border-gray-100/80 pb-1">Convective Period (T<sub>c</sub>) - Eq (9-14)</span>
-                      <div className="flex justify-between items-center text-[12px] pt-1">
-                        <span className="text-slate-500 font-medium">Sloshing period T<sub>c</sub>:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{results.T_c.toFixed(4)} sec</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Resonant ω<sub>c</sub>:</span>
-                        <span className="font-mono font-semibold">{results.omega_c.toFixed(3)} rad/s</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
               </div>
             </div>
-
-            {/* Footer */}
-            <div className="flex justify-between items-center border-t border-slate-200 pt-3 text-[10px] text-slate-800 font-bold font-mono">
-              <span>COMPLIANCE SPECIFICATION  • ACI 350.3 REGULATORY SUBMITTAL</span>
-              <span>PAGE 2 OF 3</span>
+            <div className="flex justify-between items-center border-t-2 border-slate-300 pt-3 text-[10px] text-slate-700 font-black font-mono tracking-wide">
+              <span>ACI 350.3-20 SEISMIC COMPLIANCE • STRUCTURAL DESIGN CALCULATIONS</span>
+              <span>PAGE 2 OF 4</span>
             </div>
           </div>
 
-          {/* PDF Page 3: steps 5 to 7 + Stamp and sign off */}
-          <div id="pdf-page-3" className="w-[800px] h-[1130px] pt-10 pb-8 px-12 bg-white text-slate-955 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
+          {/* PDF Page 3: Periods, Spectral & Forces */}
+          <div id="pdf-page-3" className="w-[800px] h-[1130px] pt-6 pb-5 px-10 bg-white text-slate-950 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
             <div>
-              {/* Header */}
-              <div className="flex justify-between items-center border-b border-slate-200 pb-4 mb-4">
+              <div className="flex justify-between items-center border-b-2 border-slate-300 pb-2 mb-3">
                 <div>
-                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-800">Stepwise Math Audit Trail</span>
-                  <span className="text-md font-bold text-slate-955 block uppercase mt-0.5 tracking-[-0.01em]">Section II: Forces, SRSS Combos & Engineering Sign-Off</span>
+                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">Stepwise Calculation Audit Trail</span>
+                  <span className="text-[16px] font-black text-slate-950 block uppercase mt-1 tracking-tight">Section II: Periods, Spectral Coefficients &amp; Lateral Forces</span>
                 </div>
-                <span className="text-[10px] text-slate-955 font-mono font-bold">{inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"} CALCULATIONS</span>
+                <span className="text-[10px] text-slate-950 font-mono font-black">ACI 350.3-20</span>
               </div>
 
-              {/* Content */}
-              <div className="space-y-4">
-                
-                {/* Step 5 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2.5 mb-3 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">5</span>
-                    Step 5: Design Spectral Acceleration Coefficients (Sec 9.4)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-3 leading-relaxed font-medium">
-                    {inputs.methodology === "ACI_350_3_20" ? (
-                      <>Ground response from mapped parameters S<sub>DS</sub> = {results.S_DS?.toFixed(3)}g, S<sub>D1</sub> = {results.S_D1?.toFixed(3)}g, and soil transition period T<sub>s</sub> = {results.T_s?.toFixed(3)} sec:</>
-                    ) : (
-                      <>Ground response coefficients calculated using soil factor S = {results.S.toFixed(1)} and structural period bands:</>
-                    )}
-                  </p>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-2">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-red-600 block border-b border-gray-100/80 pb-1">Impulsive Spectrum Factor (C<sub>i</sub>)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Coefficient C<sub>i</sub>:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{results.C_i.toFixed(4)}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Reference:</span>
-                        <span className="font-sans font-semibold text-[10px] text-slate-700">{inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Ch 4" : "Eq (9-31) / (9-32)"}</span>
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-2">
-                      <span className="text-[10px] uppercase font-black tracking-wider text-purple-600 block border-b border-gray-100/80 pb-1">Convective Spectrum Factor (C<sub>c</sub>)</span>
-                      <div className="flex justify-between items-center text-[12.5px] pt-1">
-                        <span className="text-slate-500 font-medium">Coefficient C<sub>c</sub>:</span>
-                        <strong className="text-slate-955 font-bold font-mono">{results.C_c.toFixed(4)}</strong>
-                      </div>
-                      <div className="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-                        <span>Reference:</span>
-                        <span className="font-sans font-semibold text-[10px] text-slate-700">{inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20 Sec 9.4.2" : "Eq (9-32) / (9-33)"}</span>
-                      </div>
-                    </div>
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-1 mb-1.5 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">4</span>
+                  Vibration Periods (Steel Stiffness)
+                </h3>
+                <div className="grid grid-cols-2 gap-3 mb-3">
+                  <MathEquation math={"T_i = 2\\pi \\sqrt{\\frac{m_w + m_i}{k}}"} section={inputs.geometry === "circular" ? "Eq. (9.3-9)" : "Eq. (9.2.4c)"} title="Impulsive Period (T_i)" subValue={`k = ${fmtRawVal(results.k_stiffness, 1)} ${stiffnessUnit} | T_i = ${results.T_i.toFixed(4)} sec`} compact />
+                  <MathEquation math={inputs.geometry === "circular" ? "T_c = \\frac{2\\pi\\sqrt{D}}{\\lambda}" : "T_c = \\frac{2\\pi\\sqrt{L}}{\\lambda}"} section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"} title="Convective Period (T_c)" subValue={`T_c = ${results.T_c.toFixed(4)} sec | T_s = ${results.T_s.toFixed(3)} sec`} compact />
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="border border-slate-200 p-3.5 bg-slate-50/50 rounded-lg text-center">
+                    <span className="text-[9px] uppercase font-black tracking-[0.1em] text-red-600 block pb-1">Impulsive Period</span>
+                    <span className="text-[18px] font-black font-mono text-slate-950 block">{results.T_i.toFixed(4)} sec</span>
+                  </div>
+                  <div className="border border-slate-200 p-3.5 bg-slate-50/50 rounded-lg text-center">
+                    <span className="text-[9px] uppercase font-black tracking-[0.1em] text-purple-600 block pb-1">Convective Period</span>
+                    <span className="text-[18px] font-black font-mono text-slate-950 block">{results.T_c.toFixed(4)} sec</span>
                   </div>
                 </div>
+              </div>
 
-                {/* Step 6 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2.5 mb-3 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">6</span>
-                    Step 6: Equivalent Component Lateral Seismic Forces
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-3 leading-relaxed font-medium">
-                    Component design lateral shear actions considering response modification coefficients (R<sub>wi</sub> = {results.R_wi}, R<sub>wc</sub> = 1.0):
-                  </p>
-                  <div className="grid grid-cols-4 gap-3 text-center text-[10.5px]">
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1">
-                      <span className="text-[8.5px] font-black text-red-600 block uppercase tracking-wider border-b border-gray-100/80 pb-0.5">Impulsive (P<sub>i</sub>)</span>
-                      <strong className="text-xs font-bold font-mono text-slate-955 block pt-0.5">{fmtForce(results.P_i)}</strong>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1">
-                      <span className="text-[8.5px] font-black text-purple-600 block uppercase tracking-wider border-b border-gray-100/80 pb-0.5">Sloshing (P<sub>c</sub>)</span>
-                      <strong className="text-xs font-bold font-mono text-slate-955 block pt-0.5">{fmtForce(results.P_c)}</strong>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1">
-                      <span className="text-[8.5px] font-black text-slate-700 block uppercase tracking-wider border-b border-gray-100/80 pb-0.5">Dry Walls (P<sub>w</sub>)</span>
-                      <strong className="text-xs font-bold font-mono text-slate-955 block pt-0.5">{fmtForce(results.P_w)}</strong>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-1">
-                      <span className="text-[8.5px] font-black text-slate-700 block uppercase tracking-wider border-b border-gray-100/80 pb-0.5">Roof Mass (P<sub>r</sub>)</span>
-                      <strong className="text-xs font-bold font-mono text-slate-955 block pt-0.5">{fmtForce(results.P_r)}</strong>
-                    </div>
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-1 mb-1.5 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">5</span>
+                  Spectral Acceleration Coefficients — Section 9.4
+                </h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <MathEquation math={results.T_i <= results.T_s ? "C_i = S_{DS}" : "C_i = \\frac{S_{D1}}{T_i}"} section={results.T_i <= results.T_s ? "Eq. (9.4.1a)" : "Eq. (9.4.1b)"} title="Impulsive Spectral Coefficient (C_i)" subValue={`C_i = ${results.C_i.toFixed(3)}g`} compact />
+                  <MathEquation math={results.T_c <= 8.0 ? "C_c = \\frac{1.5 S_{D1}}{T_c}" : "C_c = \\frac{1.5 S_{D1} \\cdot 8}{T_c^2}"} section={results.T_c <= 8.0 ? "Eq. (9.4.2a)" : "Eq. (9.4.2b)"} title="Convective Spectral Coefficient (C_c)" subValue={`C_c = ${results.C_c.toFixed(3)}g`} compact />
+                </div>
+              </div>
+
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-1 mb-1.5 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">6</span>
+                  Equivalent Dynamic Lateral Forces — Section 4.1.1
+                </h3>
+                <div className="grid grid-cols-3 gap-3">
+                  <MathEquation math={"P_s = \\frac{C_i}{R_i} W_{\\text{empty}}"} section="Eq. (4.1.1a)" title="Structure Inertia (P_s)" subValue={`P_s = ${fmtRawVal(results.P_s)} ${forceUnit}`} compact />
+                  <MathEquation math={"P_i = \\frac{C_i}{R_i} W_i"} section="Eq. (4.1.1d)" title="Impulsive Fluid (P_i)" subValue={`P_i = ${fmtRawVal(results.P_i)} ${forceUnit}`} compact />
+                  <MathEquation math={"P_c = \\frac{C_c}{R_c} W_c"} section="Eq. (4.1.1e)" title="Convective Wave (P_c)" subValue={`P_c = ${fmtRawVal(results.P_c)} ${forceUnit}`} compact />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-between items-center border-t-2 border-slate-300 pt-3 text-[10px] text-slate-700 font-black font-mono tracking-wide">
+              <span>ACI 350.3-20 SEISMIC COMPLIANCE • STRUCTURAL DESIGN CALCULATIONS</span>
+              <span>PAGE 3 OF 4</span>
+            </div>
+          </div>
+
+          {/* PDF Page 4: Combined Results, Freeboard & Sign-off */}
+          <div id="pdf-page-4" className="w-[800px] h-[1130px] pt-6 pb-5 px-10 bg-white text-slate-950 flex flex-col justify-between shrink-0 box-border text-[13px] leading-relaxed relative border border-gray-200 shadow-sm">
+            <div>
+              <div className="flex justify-between items-center border-b-2 border-slate-300 pb-2 mb-3">
+                <div>
+                  <span className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">Stepwise Calculation Audit Trail</span>
+                  <span className="text-[16px] font-black text-slate-950 block uppercase mt-1 tracking-tight">Section III: SRSS Results, Freeboard &amp; Verification</span>
+                </div>
+                <span className="text-[10px] text-slate-950 font-mono font-black">ACI 350.3-20</span>
+              </div>
+
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-1 mb-1.5 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">7</span>
+                  SRSS Combined Base Shear &amp; Overturning
+                </h3>
+                <div className="space-y-3">
+                  <MathEquation math={"V = \\sqrt{(P_i + P_s)^2 + P_c^2}"} section="Eq. (4.1.2)" title="Total Base Shear (V)" subValue={`V = ${fmtRawVal(results.V)} ${forceUnit} (${fmtForce(results.V)})`} compact />
+                  <div className="grid grid-cols-2 gap-3 mt-2">
+                    <MathEquation math={"M_b = \\sqrt{(P_i h_i + P_s h_s)^2 + (P_c h_c)^2}"} section="Eq. (4.1.3f)" title="Bending Moment M_b (EBP)" subValue={`${fmtRawVal(isUS ? results.M_b/1000 : results.M_b)} ${isUS ? "ft-kips" : "kN-m"}`} compact />
+                    <MathEquation math={"M_o = \\sqrt{(P_i h'_i + P_s h_s)^2 + (P_c h'_c)^2}"} section="Eq. (4.1.3i)" title="Overturning Moment M_o (IBP)" subValue={`${fmtRawVal(isUS ? results.M_o/1000 : results.M_o)} ${isUS ? "ft-kips" : "kN-m"}`} compact />
                   </div>
                 </div>
-
-                {/* Step 7 */}
-                <div className="border border-gray-100 rounded-xl p-4 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.015)]">
-                  <h3 className="text-[12.5px] font-black text-slate-955 uppercase tracking-[-0.01em] border-b border-gray-100 pb-2.5 mb-3 flex items-center justify-start gap-2.5">
-                    <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-955 text-white text-[11px] font-black font-mono shadow-sm shrink-0">7</span>
-                    Step 7: Square Root of the Sum of the Squares (SRSS) Combos (Sec 3.3.3)
-                  </h3>
-                  <p className="text-[11.5px] text-slate-700 mb-3 leading-relaxed font-medium">
-                    Convective waves act out-of-phase relative to building rigid impulsive masses. Combined dynamic shear and overturning moments:
-                  </p>
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="border border-gray-100 p-4 bg-slate-50/30 rounded-xl space-y-2.5 leading-snug">
-                      <span className="text-[9.5px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-100/80 pb-1">Base Shear (V)</span>
-                      <div className="flex justify-between items-center pt-0.5">
-                        <span className="text-slate-500 font-medium text-[11px]">Value:</span>
-                        <strong className="text-[12.5px] font-bold font-mono text-slate-955">{fmtForce(results.V)}</strong>
-                      </div>
-                      <div className="text-[8.5px] text-slate-500 font-mono text-right pt-0.5 leading-none">
-                        √((P<sub>i</sub> + P<sub>w</sub> + P<sub>r</sub>)² + P<sub>c</sub>²)
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-2 leading-snug">
-                      <span className="text-[9.5px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-100/80 pb-1">Bending Mom. (M<sub>b</sub>)</span>
-                      <div className="flex justify-between items-center pt-0.5">
-                        <span className="text-slate-500 font-medium text-[11px]">Wall Base EBP:</span>
-                        <strong className="text-[12.5px] font-bold font-mono text-slate-955">
-                          {fmtRawVal(isUS ? results.M_b / 1000 : results.M_b, 1)} {isUS ? "k-ft" : "kN-m"}
-                        </strong>
-                      </div>
-                      <div className="text-[8.5px] text-slate-500 font-mono text-right pt-0.5 leading-none">
-                        √((ΣP<sub>imp</sub>h)² + (P<sub>c</sub>h<sub>c</sub>)²)
-                      </div>
-                    </div>
-                    <div className="border border-gray-100 p-3 bg-slate-50/30 rounded-xl space-y-2 leading-snug">
-                      <span className="text-[9.5px] uppercase font-black tracking-wider text-slate-800 block border-b border-gray-100/80 pb-1">Overturning Mom. (M<sub>o</sub>)</span>
-                      <div className="flex justify-between items-center pt-0.5">
-                        <span className="text-slate-500 font-medium text-[11px]">Foundation IBP:</span>
-                        <strong className="text-[12.5px] font-bold font-mono text-slate-955">
-                          {fmtRawVal(isUS ? results.M_o / 1000 : results.M_o, 1)} {isUS ? "k-ft" : "kN-m"}
-                        </strong>
-                      </div>
-                      <div className="text-[8.5px] text-slate-500 font-mono text-right pt-0.5 leading-none">
-                        √((ΣP<sub>imp</sub>h')² + (P<sub>c</sub>h'<sub>c</sub>)²)
-                      </div>
-                    </div>
+                <div className="grid grid-cols-3 gap-4 mt-4">
+                  <div className="border-2 border-slate-300 p-4 bg-slate-50/50 rounded-xl text-center">
+                    <span className="text-[9px] uppercase font-black text-slate-500 block tracking-[0.1em]">Base Shear V</span>
+                    <strong className="text-[18px] font-black font-mono text-slate-950 block mt-1.5">{fmtForce(results.V)}</strong>
+                  </div>
+                  <div className="border-2 border-slate-300 p-4 bg-slate-50/50 rounded-xl text-center">
+                    <span className="text-[9px] uppercase font-black text-slate-500 block tracking-[0.1em]">M<sub>b</sub> (EBP)</span>
+                    <strong className="text-[18px] font-black font-mono text-slate-950 block mt-1.5">{fmtRawVal(isUS ? results.M_b/1000 : results.M_b, 1)} {isUS ? "k-ft" : "kN-m"}</strong>
+                  </div>
+                  <div className="border-2 border-slate-300 p-4 bg-slate-50/50 rounded-xl text-center">
+                    <span className="text-[9px] uppercase font-black text-slate-500 block tracking-[0.1em]">M<sub>o</sub> (IBP)</span>
+                    <strong className="text-[18px] font-black font-mono text-slate-950 block mt-1.5">{fmtRawVal(isUS ? results.M_o/1000 : results.M_o, 1)} {isUS ? "k-ft" : "kN-m"}</strong>
                   </div>
                 </div>
+              </div>
 
-                {/* Stamp and Professional sign off block */}
-                <div className="border border-dashed border-slate-200 p-6 rounded-xl bg-slate-50/30 mt-3">
-                  <div className="grid grid-cols-12 gap-6">
-                    <div className="col-span-8 space-y-2">
-                      <span className="font-bold uppercase tracking-[-0.01em] text-slate-955 text-[11.5px] block">4. Professional Verification Audit</span>
-                      <p className="text-[10px] text-slate-500 leading-relaxed font-sans font-medium">
-                        This calculation submittal package compiles seismic and convective hydrodynamic dynamic loads according to {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"} standards. The values are approved for subsequent structural section analysis and stress verification in compliance with structural code standards.
-                      </p>
-                      <div className="flex gap-6 pt-3 text-[10.5px] text-slate-900">
-                        <div>
-                          <span className="block border-b border-slate-300 w-36 h-4"></span>
-                          <span className="block text-[8.5px] text-slate-400 mt-1.5 font-sans uppercase font-bold tracking-wider">Audit Engineer Signature</span>
-                        </div>
-                        <div>
-                          <span className="block border-b border-slate-300 w-28 h-4"></span>
-                          <span className="block text-[8.5px] text-slate-400 mt-1.5 font-sans uppercase font-bold tracking-wider">Audit Date</span>
-                        </div>
-                      </div>
+              <div className="border-2 border-slate-200 rounded-xl p-2.5 bg-white mb-1.5">
+                <h3 className="text-[12px] font-black text-slate-950 uppercase tracking-tight border-b border-slate-200 pb-1 mb-1.5 flex items-center gap-2">
+                  <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">8</span>
+                  Sloshing Wave Freeboard Check — Section 7.1
+                </h3>
+                <MathEquation math={inputs.geometry === "circular" ? "d_{\\text{max}} = \\frac{D}{2} C_c" : "d_{\\text{max}} = \\frac{L}{2} C_c"} section="Eq. (7.1a)" title="Peak Slosh Wave Height" subValue={`d_max = ${results.d_max.toFixed(2)} ${lenUnit} | Freeboard = ${(inputs.H_w - inputs.H_L).toFixed(2)} ${lenUnit}`} compact />
+                <div className="grid grid-cols-2 gap-4 mt-3">
+                  <div className="border border-slate-200 p-3.5 bg-slate-50/50 rounded-lg">
+                    <span className="text-[9px] font-black text-slate-500 block uppercase tracking-[0.1em] pb-1">Wave Height</span>
+                    <div className="font-mono text-slate-950 font-bold text-[16px]">{results.d_max.toFixed(2)} {lenUnit}</div>
+                  </div>
+                  <div className="border border-slate-200 p-3.5 bg-slate-50/50 rounded-lg">
+                    <span className="text-[9px] font-black text-slate-500 block uppercase tracking-[0.1em] pb-1">Check Result</span>
+                    <div className="font-mono text-slate-950 font-bold text-[14px]">Available: {(inputs.H_w - inputs.H_L).toFixed(2)} {lenUnit}</div>
+                    <div className={`text-[11px] font-black mt-1 ${results.freeboardCheck.includes("WARN") ? "text-amber-600" : "text-emerald-600"}`}>{results.freeboardCheck}</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-2 border-dashed border-slate-300 p-3 rounded-xl bg-slate-50/30">
+                <div className="grid grid-cols-12 gap-4">
+                  <div className="col-span-8 space-y-2">
+                    <span className="font-black uppercase tracking-tight text-slate-950 text-[12px] block">9. Professional Engineering Verification</span>
+                    <p className="text-[11px] text-slate-600 leading-relaxed font-medium">
+                      This calculation submittal package compiles dynamic seismic and convective hydrodynamic loads for a {inputs.geometry === "circular" ? "circular" : "rectangular"} steel plate tank per ACI 350.3-20.
+                    </p>
+                    <div className="flex gap-8 pt-3 text-[11px] text-slate-900">
+                      <div><span className="block border-b-2 border-slate-400 w-44 h-4"></span><span className="block text-[9px] text-slate-400 mt-2 font-black uppercase tracking-[0.1em]">Engineer Signature</span></div>
+                      <div><span className="block border-b-2 border-slate-400 w-32 h-4"></span><span className="block text-[9px] text-slate-400 mt-2 font-black uppercase tracking-[0.1em]">Date</span></div>
                     </div>
-                    <div className="col-span-4 border border-slate-200 h-24 flex flex-col justify-between p-3 rounded-xl text-center bg-white shadow-[0_2px_8px_rgba(0,0,0,0.03)]">
-                      <span className="text-[8px] text-slate-400 font-bold tracking-wider font-sans uppercase block">SEISMIC COMPLIANCE</span>
-                      <div className="border-t border-b border-slate-100 py-1.5 text-[11px] font-black text-slate-955 font-sans leading-none uppercase tracking-wider">
-                        {inputs.methodology === "ACI_350_3_20" ? "ACI 350.3-20" : "ACI 350.3-01"}
-                      </div>
-                      <span className="text-[8px] text-slate-400 font-bold font-sans block uppercase tracking-wider">VERIFICATION STAMP</span>
-                    </div>
+                  </div>
+                  <div className="col-span-4 border-2 border-slate-300 h-24 flex flex-col justify-between p-3.5 rounded-xl text-center bg-white">
+                    <span className="text-[8px] text-slate-400 font-black tracking-[0.15em] uppercase block">Seismic Compliance</span>
+                    <div className="border-t-2 border-b-2 border-slate-200 py-1.5 text-[12.5px] font-black text-slate-950 uppercase tracking-wide">ACI 350.3-20</div>
+                    <span className="text-[8px] text-slate-400 font-black uppercase tracking-[0.15em] block">Verification Stamp</span>
                   </div>
                 </div>
               </div>
             </div>
-
-            {/* Footer */}
-            <div className="flex justify-between items-center border-t border-slate-200 pt-3 text-[10px] text-slate-800 font-bold font-mono">
-              <span>COMPLIANCE SPECIFICATION  • ACI 350.3 REGULATORY SUBMITTAL</span>
-              <span>PAGE 3 OF 3</span>
+            <div className="flex justify-between items-center border-t-2 border-slate-300 pt-3 text-[10px] text-slate-700 font-black font-mono tracking-wide">
+              <span>ACI 350.3-20 SEISMIC COMPLIANCE • STRUCTURAL DESIGN CALCULATIONS</span>
+              <span>PAGE 4 OF 4</span>
             </div>
           </div>
         </div>
