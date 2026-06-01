@@ -256,5 +256,6 @@ export function calculateSeismic(inputs: TankInputs): CalculationResults {
     M_o,
     d_max,
     freeboardCheck,
+    lambda,
   };
 }

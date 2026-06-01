@@ -595,11 +595,18 @@ export default function SeismicReport({
   };
 
   return (
-    <div className="space-y-6 print:space-y-4 font-sans">
+    <div className="space-y-6 print:space-y-0 font-sans print:m-0 print:p-0">
       
       {/* Dynamic Style Sheet injection for printing */}
       <style>{`
         @media print {
+          /* Fix Tailwind space-y utilities from pushing down the PDF pages and causing a blank first page */
+          .space-y-4 > :not([hidden]) ~ :not([hidden]),
+          .space-y-6 > :not([hidden]) ~ :not([hidden]),
+          main > section,
+          .print-report-root {
+            margin-top: 0 !important;
+          }
           @page {
             size: A4 portrait;
             margin: 0 !important;
@@ -982,6 +989,15 @@ export default function SeismicReport({
                 section={inputs.geometry === "circular" ? "Eq. (9.3-9)" : "Eq. (9.2.4c)"}
                 title="Impulsive Mode Period (T_i)"
                 subValue={`Shell Stiffness k = ${fmtRawVal(results.k_stiffness, 1)} ${stiffnessUnit} | Ti = ${results.T_i.toFixed(4)} sec`}
+              />
+              <MathEquation 
+                math={inputs.geometry === "circular"
+                  ? "\\lambda = \\sqrt{3.68 \\cdot g \\cdot \\tanh\\left(3.68 \\cdot \\frac{H_L}{D}\\right)}"
+                  : "\\lambda = \\sqrt{3.16 \\cdot g \\cdot \\tanh\\left(3.16 \\cdot \\frac{H_L}{L}\\right)}"
+                }
+                section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"}
+                title="Convective Eigenvalue (\u03BB)"
+                subValue={`\u03BB = ${results.lambda.toFixed(4)}`}
               />
               <MathEquation 
                 math={inputs.geometry === "circular"
@@ -1382,9 +1398,10 @@ export default function SeismicReport({
                   <span className="flex items-center justify-center w-6 h-6 rounded-full bg-slate-950 text-white text-[11px] font-black font-mono shrink-0">4</span>
                   Vibration Periods (Steel Stiffness)
                 </h3>
-                <div className="grid grid-cols-2 gap-3 mb-3">
-                  <MathEquation math={"T_i = 2\\pi \\sqrt{\\frac{m_w + m_i}{k}}"} section={inputs.geometry === "circular" ? "Eq. (9.3-9)" : "Eq. (9.2.4c)"} title="Impulsive Period (T_i)" subValue={`k = ${fmtRawVal(results.k_stiffness, 1)} ${stiffnessUnit} | T_i = ${results.T_i.toFixed(4)} sec`} compact />
-                  <MathEquation math={inputs.geometry === "circular" ? "T_c = \\frac{2\\pi\\sqrt{D}}{\\lambda}" : "T_c = \\frac{2\\pi\\sqrt{L}}{\\lambda}"} section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"} title="Convective Period (T_c)" subValue={`T_c = ${results.T_c.toFixed(4)} sec | T_s = ${results.T_s.toFixed(3)} sec`} compact />
+                <div className="grid grid-cols-3 gap-3 mb-3">
+                  <MathEquation math={"T_i = 2\\pi \\sqrt{\\frac{m_w + m_i}{k}}"} section={inputs.geometry === "circular" ? "Eq. (9.3-9)" : "Eq. (9.2.4c)"} title="Impulsive Period (T_i)" subValue={`k = ${fmtRawVal(results.k_stiffness, 1)} | T_i = ${results.T_i.toFixed(4)} s`} compact />
+                  <MathEquation math={inputs.geometry === "circular" ? "\\lambda = \\sqrt{3.68 g \\tanh(3.68 \\frac{H_L}{D})}" : "\\lambda = \\sqrt{3.16 g \\tanh(3.16 \\frac{H_L}{L})}"} section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"} title="Eigenvalue (\u03BB)" subValue={`\u03BB = ${results.lambda.toFixed(4)}`} compact />
+                  <MathEquation math={inputs.geometry === "circular" ? "T_c = \\frac{2\\pi\\sqrt{D}}{\\lambda}" : "T_c = \\frac{2\\pi\\sqrt{L}}{\\lambda}"} section={inputs.geometry === "circular" ? "Eq. (9.3-10)" : "Eq. (9.2.4f)"} title="Convective Period (T_c)" subValue={`T_c = ${results.T_c.toFixed(4)} s | T_s = ${results.T_s.toFixed(3)} s`} compact />
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="border border-slate-200 p-3.5 bg-slate-50/50 rounded-lg text-center">
@@ -1481,26 +1498,6 @@ export default function SeismicReport({
                     <span className="text-[9px] font-black text-slate-500 block uppercase tracking-[0.1em] pb-1">Check Result</span>
                     <div className="font-mono text-slate-950 font-bold text-[14px]">Available: {(inputs.H_w - inputs.H_L).toFixed(2)} {lenUnit}</div>
                     <div className={`text-[11px] font-black mt-1 ${results.freeboardCheck.includes("WARN") ? "text-amber-600" : "text-emerald-600"}`}>{results.freeboardCheck}</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border-2 border-dashed border-slate-300 p-3 rounded-xl bg-slate-50/30">
-                <div className="grid grid-cols-12 gap-4">
-                  <div className="col-span-8 space-y-2">
-                    <span className="font-black uppercase tracking-tight text-slate-950 text-[12px] block">9. Professional Engineering Verification</span>
-                    <p className="text-[11px] text-slate-600 leading-relaxed font-medium">
-                      This calculation submittal package compiles dynamic seismic and convective hydrodynamic loads for a {inputs.geometry === "circular" ? "circular" : "rectangular"} steel plate tank per ACI 350.3-20.
-                    </p>
-                    <div className="flex gap-8 pt-3 text-[11px] text-slate-900">
-                      <div><span className="block border-b-2 border-slate-400 w-44 h-4"></span><span className="block text-[9px] text-slate-400 mt-2 font-black uppercase tracking-[0.1em]">Engineer Signature</span></div>
-                      <div><span className="block border-b-2 border-slate-400 w-32 h-4"></span><span className="block text-[9px] text-slate-400 mt-2 font-black uppercase tracking-[0.1em]">Date</span></div>
-                    </div>
-                  </div>
-                  <div className="col-span-4 border-2 border-slate-300 h-24 flex flex-col justify-between p-3.5 rounded-xl text-center bg-white">
-                    <span className="text-[8px] text-slate-400 font-black tracking-[0.15em] uppercase block">Seismic Compliance</span>
-                    <div className="border-t-2 border-b-2 border-slate-200 py-1.5 text-[12.5px] font-black text-slate-950 uppercase tracking-wide">ACI 350.3-20</div>
-                    <span className="text-[8px] text-slate-400 font-black uppercase tracking-[0.15em] block">Verification Stamp</span>
                   </div>
                 </div>
               </div>

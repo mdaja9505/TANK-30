@@ -89,4 +89,7 @@ export interface CalculationResults {
   // Freeboard sloshing
   d_max: number;    // Maximum sloshing wave height, ft or m
   freeboardCheck: string; // Freeboard adequacy status ("PASS" or "WARNING")
+  
+  // Natural constants
+  lambda: number;   // Convective eigenvalue factor
 }

@@ -36,7 +36,7 @@ const PRESETS: Record<string, TankInputs> = {
     S_DS: 1.20,
     S_D1: 0.90,
     S_1: 0.60,
-    R_wi: 3.5,
+    R_wi: 3.0,
     R_wc: 1.0,
   },
   industrial: {
@@ -53,7 +53,7 @@ const PRESETS: Record<string, TankInputs> = {
     S_DS: 0.80,
     S_D1: 0.64,
     S_1: 0.40,
-    R_wi: 2.5,
+    R_wi: 3.0,
     R_wc: 1.0,
   },
   chemical: {
@@ -70,7 +70,7 @@ const PRESETS: Record<string, TankInputs> = {
     S_DS: 1.50,
     S_D1: 1.12,
     S_1: 0.75,
-    R_wi: 3.5,
+    R_wi: 3.0,
     R_wc: 1.0,
   },
   circular_process: {
@@ -117,7 +117,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F5F7] text-[#1D1D1F] print:bg-white pb-12 selection:bg-[#007AFF]/10 selection:text-[#007AFF]" style={{ fontFamily: "-apple-system, 'SF Pro Text', 'Helvetica Neue', sans-serif" }}>
+    <div className="min-h-screen print:min-h-0 bg-[#F5F5F7] text-[#1D1D1F] print:bg-white pb-12 print:pb-0 selection:bg-[#007AFF]/10 selection:text-[#007AFF]" style={{ fontFamily: "-apple-system, 'SF Pro Text', 'Helvetica Neue', sans-serif" }}>
       
       {/* Upper Navigation Bar */}
       <header className="bg-white/80 backdrop-blur-xl border-b border-black/[0.06] sticky top-0 z-40 print:hidden">
@@ -147,7 +147,7 @@ export default function App() {
       </header>
  
        {/* Main Container Stage */}
-       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 space-y-4">
+       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 print:pt-0 print:px-0 space-y-4 print:space-y-0 print:block">
          
          {/* Top welcome explanation card */}
          <Card className="border-black/[0.06] bg-white rounded-2xl print:hidden" style={{ boxShadow: '0 0 0 0.5px rgba(0,0,0,0.03), 0 1px 3px rgba(0,0,0,0.04), 0 4px 12px rgba(0,0,0,0.03)' }}>
@@ -172,7 +172,7 @@ export default function App() {
          </Card>
  
          {/* Layout Grid: Left holds inputs, Right holds diagram */}
-         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:block print:space-y-6">
+         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 print:hidden">
            
            {/* Inputs Section */}
            <section className="space-y-6 print:hidden">
@@ -195,7 +195,7 @@ export default function App() {
          </div>
  
          {/* Audit Submittal Calculation Report */}
-         <section className="col-span-full">
+         <section className="col-span-full print:col-span-1 print:block print:p-0 print:m-0">
            <SeismicReport
              inputs={inputs}
              results={results}
@@ -208,8 +208,9 @@ export default function App() {
        </main>
  
        {/* Bottom Footer */}
-       <footer className="mt-12 text-center text-[11px] text-[#86868B] max-w-7xl mx-auto px-4 print:hidden font-normal">
+       <footer className="mt-12 text-center text-[11px] text-[#86868B] max-w-7xl mx-auto px-4 print:hidden font-normal space-y-1">
          <p>© 2026 Seismic Design Tool · ACI 350.3-20 · {inputs.geometry === "circular" ? "Circular" : "Rectangular"} Steel Tank Support</p>
+         <p>Designed by Mohammed Aldaja | Email: <a href="mailto:mdaja@isatsb.com" className="hover:text-[#007AFF] transition-colors">mdaja@isatsb.com</a></p>
        </footer>
  
      </div>
